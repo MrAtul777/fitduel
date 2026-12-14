@@ -1,0 +1,41 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+  --bg-canvas: #080b12;
+  --bg-card: #0f1522;
+  --bg-subtle: #161f30;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --accent-consistency: #10b981;
+  --accent-xp: #f97316;
+  --accent-improvement: #8b5cf6;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: #f8fafc;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Normalize date input & custom select appearance across browsers */
+input[type="date"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.8);
+  cursor: pointer;
+}
+
+select.custom-select {
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  appearance: none;
+  background-image: none;
+}
+select.custom-select::-ms-expand {
+  display: none;
+}

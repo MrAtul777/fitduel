@@ -1,0 +1,1025 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_DELETION
+}
+
+enum Gender {
+  MALE
+  FEMALE
+  NON_BINARY
+  PREFER_NOT_TO_SAY
+}
+
+enum FitnessExperience {
+  BEGINNER
+  INTERMEDIATE
+  ADVANCED
+}
+
+enum FitnessLevel {
+  STARTER
+  MODERATE
+  ATHLETIC
+}
+
+enum FitnessGoalType {
+  BUILD_MUSCLE
+  LOSE_FAT
+  IMPROVE_STAMINA
+  IMPROVE_STRENGTH
+  MAINTAIN_FITNESS
+  IMPROVE_FLEXIBILITY
+  BUILD_CONSISTENCY
+  GENERAL_HEALTH
+}
+
+enum VisibilityScope {
+  PUBLIC
+  SQUADS_ONLY
+  PRIVATE
+}
+
+enum DistanceUnit {
+  KM
+  MI
+}
+
+enum WeightUnit {
+  KG
+  LB
+}
+
+enum FriendStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+enum SquadPrivacy {
+  PRIVATE
+  INVITE_ONLY
+  PUBLIC_COMMUNITY
+}
+
+enum SquadStatus {
+  ACTIVE
+  SUSPENDED
+  ARCHIVED
+}
+
+enum SquadRole {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+enum InvitationStatus {
+  ACTIVE
+  EXPIRED
+  REVOKED
+}
+
+enum ActivityCategory {
+  RUNNING
+  WALKING
+  CYCLING
+  GYM_WEIGHT_TRAINING
+  HOME_WORKOUT
+  YOGA_MOBILITY
+  HIIT
+  SWIMMING
+  HIKING
+  SPORTS
+  OTHER
+}
+
+enum VerificationStatus {
+  API_VERIFIED
+  SCREENSHOT_CONFIRMED
+  MANUAL_ATTESTED
+  FLAGGED_PENDING_REVIEW
+  REJECTED
+}
+
+enum ActivityProvider {
+  MANUAL
+  STRAVA
+  LYFTA
+  HEVY
+  SCREENSHOT_OCR
+  CSV
+}
+
+enum ImportType {
+  SCREENSHOT_OCR
+  CSV_UPLOAD
+  PROVIDER_SYNC
+}
+
+enum ImportStatus {
+  EXTRACTED_AWAITING_CONFIRMATION
+  CONFIRMED
+  FAILED
+  CANCELLED
+}
+
+enum DeduplicationResolution {
+  AUTO_MERGED
+  PENDING_USER_REVIEW
+  CONFIRMED_SEPARATE
+  MERGED_BY_USER
+}
+
+enum ReactionType {
+  LIKE
+  FIRE
+  STRONG
+  CLAP
+  CONSISTENT
+}
+
+enum DistanceScalingMode {
+  STEP_BRACKET
+  PIECEWISE_LINEAR
+}
+
+enum WeeklyBonusMode {
+  HIGHEST_TIER
+  CUMULATIVE
+}
+
+enum XPTransactionType {
+  ACTIVITY_AWARD
+  DAILY_RECALC_ADJUSTMENT
+  WEEKLY_CONSISTENCY_BONUS
+  CHALLENGE_REWARD
+  ACHIEVEMENT_REWARD
+  ACTIVITY_REVERSAL
+  ADMIN_ADJUSTMENT
+}
+
+enum LeaderboardType {
+  CONSISTENCY
+  IMPROVEMENT
+  ACHIEVEMENT
+  ACTIVITY_SPECIFIC
+}
+
+enum LeaderboardScope {
+  SQUAD
+  CHALLENGE
+  GLOBAL
+}
+
+enum LeaderboardPeriod {
+  DAILY
+  WEEKLY
+  MONTHLY
+  ALL_TIME
+}
+
+enum ChallengeType {
+  WEEKLY_CONSISTENCY
+  MONTHLY_CONSISTENCY
+  RUNNING_DISTANCE
+  WALKING_DISTANCE
+  GYM_CONSISTENCY
+  PERSONAL_IMPROVEMENT
+  SQUAD_VS_SQUAD
+  CUSTOM_ACTIVITY
+}
+
+enum ChallengeStatus {
+  UPCOMING
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum AchievementCategory {
+  CONSISTENCY
+  IMPROVEMENT
+  SOCIAL
+  ACTIVITY
+}
+
+enum IntegrationProvider {
+  STRAVA
+  LYFTA
+  HEVY
+}
+
+enum IntegrationStatus {
+  CONNECTED
+  TOKEN_EXPIRED
+  DISCONNECTED
+  ERROR
+}
+
+enum WebhookProcessingStatus {
+  RECEIVED
+  PROCESSING
+  PROCESSED
+  IGNORED
+  FAILED
+}
+
+enum NotificationType {
+  SQUAD_MEMBER_JOINED
+  SQUAD_WORKOUT_COMPLETED
+  ACTIVITY_REACTION
+  ACTIVITY_COMMENT
+  CHALLENGE_STARTED
+  CHALLENGE_ENDING_SOON
+  LEADERBOARD_UPDATED
+  WEEKLY_TARGET_ACHIEVED
+  PERSONAL_BEST_ACHIEVED
+  SQUAD_INVITATION
+  ACHIEVEMENT_UNLOCKED
+  SYSTEM_ANNOUNCEMENT
+}
+
+enum ReportTargetType {
+  USER
+  ACTIVITY
+  SQUAD
+  COMMENT
+}
+
+enum ReportStatus {
+  OPEN
+  UNDER_REVIEW
+  RESOLVED
+  DISMISSED
+}
+
+enum AdminRole {
+  SUPER_ADMIN
+  ADMIN
+  MODERATOR
+}
+
+// ============================================================================
+// 1. IDENTITY, ONBOARDING, PRIVACY & SOCIAL GRAPH
+// ============================================================================
+
+model User {
+  id                    String        @id @default(uuid()) @db.Uuid
+  email                 String        @unique @db.VarChar(255)
+  username              String        @unique @db.VarChar(30)
+  passwordHash          String?       @db.VarChar(255)
+  googleId              String?       @unique @db.VarChar(128)
+  emailVerifiedAt       DateTime?     @db.Timestamptz(6)
+  emailVerifyTokenHash  String?       @db.VarChar(128)
+  passwordResetHash     String?       @db.VarChar(128)
+  passwordResetExpires  DateTime?     @db.Timestamptz(6)
+  accountStatus         AccountStatus @default(ACTIVE)
+  onboardingStep        Int           @default(0)
+  onboardingCompletedAt DateTime?     @db.Timestamptz(6)
+  totalXp               Int           @default(0)
+  currentLevel          Int           @default(1)
+  deletedAt             DateTime?     @db.Timestamptz(6)
+  createdAt             DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime      @updatedAt @db.Timestamptz(6)
+
+  profile                UserProfile?
+  goals                  UserGoal[]
+  measurements           UserMeasurement[]
+  preference             UserPreference?
+  notificationPreference NotificationPreference?
+  adminProfile           AdminUser?
+  sessions               Session[]
+  sentFriendRequests     Friend[]                @relation("FriendRequester")
+  receivedFriendRequests Friend[]                @relation("FriendAddressee")
+  ownedSquads            Squad[]                 @relation("SquadOwner")
+  squadMemberships       SquadMember[]
+  sentSquadInvitations   SquadInvitation[]
+  activities             Activity[]
+  activityImports        ActivityImport[]
+  deduplications         ActivityDeduplication[]
+  reactions              ActivityReaction[]
+  comments               ActivityComment[]
+  xpTransactions         XPTransaction[]
+  leaderboardEntries     LeaderboardEntry[]
+  personalBaselines      PersonalBaseline[]
+  createdChallenges      Challenge[]             @relation("ChallengeCreator")
+  challengeEntries       ChallengeParticipant[]
+  unlockedAchievements   UserAchievement[]
+  notifications          Notification[]
+  integrationAccounts    IntegrationAccount[]
+  submittedReports       Report[]                @relation("ReportSubmitter")
+  auditLogsAsActor       AuditLog[]              @relation("AuditActorUser")
+
+  @@index([accountStatus, deletedAt])
+  @@index([createdAt])
+}
+
+model UserProfile {
+  userId              String             @id @db.Uuid
+  fullName            String             @db.VarChar(100)
+  avatarUrl           String?            @db.VarChar(500)
+  bio                 String?            @db.VarChar(280)
+  dateOfBirth         DateTime?          @db.Date
+  gender              Gender?
+  country             String             @default("IN") @db.VarChar(80)
+  city                String?            @db.VarChar(80)
+  preferredLanguage   String             @default("en") @db.VarChar(16)
+  timezone            String             @default("Asia/Kolkata") @db.VarChar(64)
+  timezoneUpdatedAt   DateTime?          @db.Timestamptz(6)
+  fitnessExperience   FitnessExperience  @default(BEGINNER)
+  fitnessLevel        FitnessLevel       @default(STARTER)
+  primaryGoal         FitnessGoalType    @default(BUILD_CONSISTENCY)
+  preferredActivities ActivityCategory[]
+  updatedAt           DateTime           @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model UserGoal {
+  id                     String   @id @default(uuid()) @db.Uuid
+  userId                 String   @db.Uuid
+  weeklyActiveDaysTarget Int      @default(4)
+  effectiveFromWeek      String   @db.VarChar(10) // ISO week e.g. "2026-W51"
+  isActive               Boolean  @default(true)
+  createdAt              DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, effectiveFromWeek])
+  @@index([userId, isActive])
+}
+
+model UserMeasurement {
+  id         String   @id @default(uuid()) @db.Uuid
+  userId     String   @db.Uuid
+  recordedAt DateTime @default(now()) @db.Timestamptz(6)
+  heightCm   Decimal? @db.Decimal(5, 2)
+  weightKg   Decimal? @db.Decimal(5, 2)
+  waistCm    Decimal? @db.Decimal(5, 2)
+  bodyFatPct Decimal? @db.Decimal(4, 2)
+  chestCm    Decimal? @db.Decimal(5, 2)
+  hipsCm     Decimal? @db.Decimal(5, 2)
+  bicepCm    Decimal? @db.Decimal(5, 2)
+  notes      String?  @db.VarChar(500)
+  isPublic   Boolean  @default(false) // Never exposed publicly by default (Rule 13)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, recordedAt(sort: Desc)])
+}
+
+model UserPreference {
+  userId                    String          @id @db.Uuid
+  profileVisibility         VisibilityScope @default(SQUADS_ONLY)
+  defaultActivityVisibility VisibilityScope @default(SQUADS_ONLY)
+  hideExactLocation         Boolean         @default(true)
+  hideBodyMeasurements      Boolean         @default(true)
+  distanceUnit              DistanceUnit    @default(KM)
+  weightUnit                WeightUnit      @default(KG)
+  updatedAt                 DateTime        @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Session {
+  id               String    @id @default(uuid()) @db.Uuid
+  userId           String    @db.Uuid
+  refreshTokenHash String    @unique @db.VarChar(128)
+  userAgent        String?   @db.VarChar(500)
+  ipAddress        String?   @db.VarChar(64)
+  deviceName       String?   @db.VarChar(120)
+  expiresAt        DateTime  @db.Timestamptz(6)
+  revokedAt        DateTime? @db.Timestamptz(6)
+  lastUsedAt       DateTime  @default(now()) @db.Timestamptz(6)
+  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+}
+
+model Friend {
+  id          String       @id @default(uuid()) @db.Uuid
+  requesterId String       @db.Uuid
+  addresseeId String       @db.Uuid
+  status      FriendStatus @default(PENDING)
+  createdAt   DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime     @updatedAt @db.Timestamptz(6)
+
+  requester User @relation("FriendRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  addressee User @relation("FriendAddressee", fields: [addresseeId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, addresseeId])
+  @@index([addresseeId, status])
+}
+
+// ============================================================================
+// 2. SOCIAL SQUADS & INVITATIONS
+// ============================================================================
+
+model Squad {
+  id                    String       @id @default(uuid()) @db.Uuid
+  name                  String       @db.VarChar(80)
+  slug                  String       @unique @db.VarChar(100)
+  description           String?      @db.VarChar(500)
+  avatarUrl             String?      @db.VarChar(500)
+  privacy               SquadPrivacy @default(INVITE_ONLY)
+  status                SquadStatus  @default(ACTIVE)
+  ownerId               String       @db.Uuid
+  minRecommendedMembers Int          @default(4)
+  maxMembers            Int          @default(15)
+  deletedAt             DateTime?    @db.Timestamptz(6)
+  createdAt             DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime     @updatedAt @db.Timestamptz(6)
+
+  owner        User              @relation("SquadOwner", fields: [ownerId], references: [id])
+  members      SquadMember[]
+  invitations  SquadInvitation[]
+  leaderboards Leaderboard[]
+  challenges   Challenge[]
+
+  @@index([ownerId])
+  @@index([status, deletedAt])
+}
+
+model SquadMember {
+  id       String    @id @default(uuid()) @db.Uuid
+  squadId  String    @db.Uuid
+  userId   String    @db.Uuid
+  role     SquadRole @default(MEMBER)
+  joinedAt DateTime  @default(now()) @db.Timestamptz(6)
+  leftAt   DateTime? @db.Timestamptz(6)
+
+  squad Squad @relation(fields: [squadId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([squadId, userId])
+  @@index([userId, leftAt])
+}
+
+model SquadInvitation {
+  id              String           @id @default(uuid()) @db.Uuid
+  squadId         String           @db.Uuid
+  invitedByUserId String           @db.Uuid
+  invitedEmail    String?          @db.VarChar(255)
+  token           String           @unique @db.VarChar(96)
+  maxUses         Int              @default(15)
+  usesCount       Int              @default(0)
+  status          InvitationStatus @default(ACTIVE)
+  expiresAt       DateTime         @db.Timestamptz(6)
+  createdAt       DateTime         @default(now()) @db.Timestamptz(6)
+
+  squad     Squad @relation(fields: [squadId], references: [id], onDelete: Cascade)
+  invitedBy User  @relation(fields: [invitedByUserId], references: [id], onDelete: Cascade)
+
+  @@index([squadId, status])
+}
+
+// ============================================================================
+// 3. UNIFIED ACTIVITY ENGINE, DEDUPLICATION & SOCIAL FEED INTERACTIONS
+// ============================================================================
+
+model Activity {
+  id                 String             @id @default(uuid()) @db.Uuid
+  userId             String             @db.Uuid
+  category           ActivityCategory
+  title              String             @db.VarChar(140)
+  description        String?            @db.VarChar(2000)
+  utcStartAt         DateTime           @db.Timestamptz(6)
+  utcEndAt           DateTime           @db.Timestamptz(6)
+  timezoneAtCreation String             @default("Asia/Kolkata") @db.VarChar(64)
+  localDate          String             @db.VarChar(10) // YYYY-MM-DD in locked timezone
+  isoWeekKey         String             @db.VarChar(10) // e.g. "2026-W51"
+  durationSeconds    Int
+  visibility         VisibilityScope    @default(SQUADS_ONLY)
+  verificationStatus VerificationStatus @default(MANUAL_ATTESTED)
+  riskScore          Int                @default(0)
+  riskFlags          String[]
+  appealNotes        String?            @db.VarChar(1000)
+  awardedXp          Int                @default(0)
+  isPersonalBest     Boolean            @default(false)
+  imageUrls          String[]
+  contentFingerprint String             @db.VarChar(128)
+  deletedAt          DateTime?          @db.Timestamptz(6)
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
+
+  user           User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  metric         ActivityMetric?
+  exercises      ActivityExercise[]
+  sources        ActivitySource[]
+  deduplications ActivityDeduplication[]
+  reactions      ActivityReaction[]
+  comments       ActivityComment[]
+  xpTransactions XPTransaction[]
+
+  @@unique([userId, contentFingerprint])
+  @@index([userId, localDate, category, deletedAt])
+  @@index([userId, isoWeekKey, deletedAt])
+  @@index([userId, utcStartAt])
+  @@index([verificationStatus, riskScore(sort: Desc)])
+}
+
+model ActivityMetric {
+  activityId           String   @id @db.Uuid
+  distanceMeters       Decimal? @db.Decimal(10, 2)
+  elevationGainMeters  Decimal? @db.Decimal(8, 2)
+  avgPaceSecPerKm      Int?
+  avgSpeedKmh          Decimal? @db.Decimal(6, 2)
+  avgHeartRateBpm      Int?
+  maxHeartRateBpm      Int?
+  caloriesKcal         Int? // Informational only — never used for XP
+  lapsOrRounds         Int?
+  poolLengthMeters     Int?
+  sportSubType         String?  @db.VarChar(60)
+  gpsPolylineSanitized String?  @db.Text
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+}
+
+model ActivityExercise {
+  id           String  @id @default(uuid()) @db.Uuid
+  activityId   String  @db.Uuid
+  orderIndex   Int
+  exerciseCode String  @db.VarChar(80)
+  exerciseName String  @db.VarChar(120)
+  muscleGroup  String? @db.VarChar(60)
+  notes        String? @db.VarChar(500)
+
+  activity Activity      @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  sets     ExerciseSet[]
+
+  @@index([activityId, orderIndex])
+  @@index([exerciseCode])
+}
+
+model ExerciseSet {
+  id                 String   @id @default(uuid()) @db.Uuid
+  activityExerciseId String   @db.Uuid
+  setNumber          Int
+  isWarmup           Boolean  @default(false)
+  reps               Int?
+  weightKg           Decimal? @db.Decimal(6, 2)
+  durationSeconds    Int?
+  rpe                Decimal? @db.Decimal(3, 1)
+  estimated1RmKg     Decimal? @db.Decimal(7, 2)
+  isPersonalBest     Boolean  @default(false)
+
+  exercise ActivityExercise @relation(fields: [activityExerciseId], references: [id], onDelete: Cascade)
+
+  @@index([activityExerciseId, setNumber])
+}
+
+model ActivityImport {
+  id               String       @id @default(uuid()) @db.Uuid
+  userId           String       @db.Uuid
+  importType       ImportType
+  status           ImportStatus @default(EXTRACTED_AWAITING_CONFIRMATION)
+  storageKey       String?      @db.VarChar(500)
+  fileSha256       String?      @db.VarChar(64)
+  extractedPayload Json
+  validationErrors Json?
+  confirmedAt      DateTime?    @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(6)
+
+  user    User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sources ActivitySource[]
+
+  @@index([userId, fileSha256])
+  @@index([userId, status])
+}
+
+model ActivitySource {
+  id                 String           @id @default(uuid()) @db.Uuid
+  activityId         String           @db.Uuid
+  provider           ActivityProvider
+  externalActivityId String?          @db.VarChar(128)
+  importId           String?          @db.Uuid
+  rawMetadata        Json?
+  syncedAt           DateTime         @default(now()) @db.Timestamptz(6)
+
+  activity Activity        @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  import   ActivityImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, externalActivityId])
+  @@index([activityId])
+}
+
+model ActivityDeduplication {
+  id                      String                  @id @default(uuid()) @db.Uuid
+  userId                  String                  @db.Uuid
+  canonicalActivityId     String                  @db.Uuid
+  duplicateSourceProvider ActivityProvider
+  duplicateExternalId     String?                 @db.VarChar(128)
+  similarityScore         Decimal                 @db.Decimal(4, 3)
+  resolution              DeduplicationResolution @default(PENDING_USER_REVIEW)
+  matchDetails            Json
+  resolvedAt              DateTime?               @db.Timestamptz(6)
+  createdAt               DateTime                @default(now()) @db.Timestamptz(6)
+
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  canonicalActivity Activity @relation(fields: [canonicalActivityId], references: [id], onDelete: Cascade)
+
+  @@index([userId, resolution])
+}
+
+model ActivityReaction {
+  id           String       @id @default(uuid()) @db.Uuid
+  activityId   String       @db.Uuid
+  userId       String       @db.Uuid
+  reactionType ReactionType @default(LIKE)
+  createdAt    DateTime     @default(now()) @db.Timestamptz(6)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([activityId, userId, reactionType])
+  @@index([activityId])
+}
+
+model ActivityComment {
+  id         String    @id @default(uuid()) @db.Uuid
+  activityId String    @db.Uuid
+  userId     String    @db.Uuid
+  body       String    @db.VarChar(600)
+  deletedAt  DateTime? @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime  @updatedAt @db.Timestamptz(6)
+
+  activity Activity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([activityId, deletedAt, createdAt])
+}
+
+// ============================================================================
+// 4. VERSIONED XP SCORING ENGINE & IMMUTABLE AUDIT LEDGER
+// ============================================================================
+
+model ScoringRule {
+  id              String   @id @default(uuid()) @db.Uuid
+  code            String   @unique @db.VarChar(64)
+  name            String   @db.VarChar(120)
+  description     String?  @db.VarChar(500)
+  activeVersionId String?  @db.Uuid
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+
+  versions ScoringRuleVersion[]
+}
+
+model ScoringRuleVersion {
+  id                  String              @id @default(uuid()) @db.Uuid
+  scoringRuleId       String              @db.Uuid
+  versionNumber       Int
+  dailyXpCap          Int                 @default(100)
+  minActiveDayXp      Int                 @default(10)
+  distanceScalingMode DistanceScalingMode @default(PIECEWISE_LINEAR)
+  weeklyBonusMode     WeeklyBonusMode     @default(HIGHEST_TIER)
+  rulesConfig         Json
+  changeReason        String              @db.VarChar(500)
+  createdByAdminId    String?             @db.Uuid
+  effectiveFrom       DateTime            @default(now()) @db.Timestamptz(6)
+  createdAt           DateTime            @default(now()) @db.Timestamptz(6)
+
+  scoringRule          ScoringRule           @relation(fields: [scoringRuleId], references: [id], onDelete: Cascade)
+  createdByAdmin       AdminUser?            @relation(fields: [createdByAdminId], references: [id])
+  xpTransactions       XPTransaction[]
+  leaderboardSnapshots LeaderboardSnapshot[]
+
+  @@unique([scoringRuleId, versionNumber])
+  @@index([effectiveFrom(sort: Desc)])
+}
+
+model XPTransaction {
+  id                   String            @id @default(uuid()) @db.Uuid
+  userId               String            @db.Uuid
+  activityId           String?           @db.Uuid
+  scoringRuleVersionId String            @db.Uuid
+  transactionType      XPTransactionType
+  localDate            String            @db.VarChar(10) // YYYY-MM-DD
+  isoWeekKey           String            @db.VarChar(10) // e.g. "2026-W51"
+  deltaXp              Int
+  runningTotalXp       Int
+  idempotencyKey       String            @unique @db.VarChar(180)
+  calculationBreakdown Json
+  createdAt            DateTime          @default(now()) @db.Timestamptz(6)
+
+  user               User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activity           Activity?          @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  scoringRuleVersion ScoringRuleVersion @relation(fields: [scoringRuleVersionId], references: [id])
+
+  @@index([userId, localDate])
+  @@index([userId, isoWeekKey])
+  @@index([userId, createdAt(sort: Desc)])
+}
+
+// ============================================================================
+// 5. FOUR-LEADERBOARD ENGINE & PERSONAL BASELINES
+// ============================================================================
+
+model Leaderboard {
+  id               String            @id @default(uuid()) @db.Uuid
+  boardType        LeaderboardType
+  activityCategory ActivityCategory?
+  scope            LeaderboardScope
+  squadId          String?           @db.Uuid
+  periodType       LeaderboardPeriod
+  createdAt        DateTime          @default(now()) @db.Timestamptz(6)
+
+  squad     Squad?                @relation(fields: [squadId], references: [id], onDelete: Cascade)
+  entries   LeaderboardEntry[]
+  snapshots LeaderboardSnapshot[]
+
+  @@index([boardType, scope, squadId, periodType])
+}
+
+model LeaderboardEntry {
+  id             String   @id @default(uuid()) @db.Uuid
+  leaderboardId  String   @db.Uuid
+  periodKey      String   @db.VarChar(20) // e.g. "2026-W51", "2026-12", "ALL_TIME"
+  userId         String   @db.Uuid
+  rank           Int
+  previousRank   Int?
+  rankDelta      Int      @default(0)
+  scoreValue     Decimal  @db.Decimal(10, 2)
+  activeDays     Int      @default(0)
+  targetDays     Int      @default(4)
+  xpEarned       Int      @default(0)
+  metricValue    Decimal? @db.Decimal(12, 2)
+  scoreBreakdown Json
+  updatedAt      DateTime @updatedAt @db.Timestamptz(6)
+
+  leaderboard Leaderboard @relation(fields: [leaderboardId], references: [id], onDelete: Cascade)
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([leaderboardId, periodKey, userId])
+  @@index([leaderboardId, periodKey, rank])
+}
+
+model LeaderboardSnapshot {
+  id                   String   @id @default(uuid()) @db.Uuid
+  leaderboardId        String   @db.Uuid
+  periodKey            String   @db.VarChar(20)
+  scoringRuleVersionId String   @db.Uuid
+  rankingsPayload      Json
+  closedAt             DateTime @default(now()) @db.Timestamptz(6)
+
+  leaderboard        Leaderboard        @relation(fields: [leaderboardId], references: [id], onDelete: Cascade)
+  scoringRuleVersion ScoringRuleVersion @relation(fields: [scoringRuleVersionId], references: [id])
+
+  @@unique([leaderboardId, periodKey])
+}
+
+model PersonalBaseline {
+  id                         String            @id @default(uuid()) @db.Uuid
+  userId                     String            @db.Uuid
+  category                   ActivityCategory?
+  exerciseCode               String?           @db.VarChar(80)
+  windowStartDate            String            @db.VarChar(10)
+  windowEndDate              String            @db.VarChar(10)
+  qualifyingWorkoutsCount    Int               @default(0)
+  baselineNormalizedWeeklyXp Decimal           @default(0) @db.Decimal(8, 2)
+  baselineDistanceMeters     Decimal?          @db.Decimal(12, 2)
+  baselineWorkingSets        Int?
+  baselineBest1RmKg          Decimal?          @db.Decimal(7, 2)
+  isUnlocked                 Boolean           @default(false)
+  computedAt                 DateTime          @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, category, exerciseCode, computedAt(sort: Desc)])
+}
+
+// ============================================================================
+// 6. CHALLENGES, ACHIEVEMENTS, INTEGRATIONS, NOTIFICATIONS & GOVERNANCE
+// ============================================================================
+
+model Challenge {
+  id                    String             @id @default(uuid()) @db.Uuid
+  creatorId             String             @db.Uuid
+  squadId               String?            @db.Uuid
+  challengeType         ChallengeType
+  title                 String             @db.VarChar(120)
+  description           String?            @db.VarChar(1000)
+  startDate             DateTime           @db.Timestamptz(6)
+  endDate               DateTime           @db.Timestamptz(6)
+  eligibleCategories    ActivityCategory[]
+  targetValue           Decimal?           @db.Decimal(10, 2)
+  maxParticipants       Int                @default(50)
+  requireVerifiedSource Boolean            @default(false)
+  scoringConfig         Json
+  rewardXp              Int                @default(0)
+  badgeCode             String?            @db.VarChar(64)
+  visibility            VisibilityScope    @default(SQUADS_ONLY)
+  status                ChallengeStatus    @default(UPCOMING)
+  createdAt             DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime           @updatedAt @db.Timestamptz(6)
+
+  creator      User                   @relation("ChallengeCreator", fields: [creatorId], references: [id])
+  squad        Squad?                 @relation(fields: [squadId], references: [id], onDelete: Cascade)
+  participants ChallengeParticipant[]
+
+  @@index([squadId, status])
+  @@index([startDate, endDate])
+}
+
+model ChallengeParticipant {
+  id              String    @id @default(uuid()) @db.Uuid
+  challengeId     String    @db.Uuid
+  userId          String    @db.Uuid
+  currentProgress Decimal   @default(0) @db.Decimal(12, 2)
+  rank            Int?
+  isCompleted     Boolean   @default(false)
+  completedAt     DateTime? @db.Timestamptz(6)
+  joinedAt        DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+
+  challenge Challenge @relation(fields: [challengeId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([challengeId, userId])
+  @@index([challengeId, currentProgress(sort: Desc)])
+}
+
+model Achievement {
+  id             String              @id @default(uuid()) @db.Uuid
+  code           String              @unique @db.VarChar(64)
+  category       AchievementCategory
+  name           String              @db.VarChar(100)
+  description    String              @db.VarChar(300)
+  iconKey        String              @db.VarChar(64)
+  criteriaConfig Json
+  xpReward       Int                 @default(0)
+  isActive       Boolean             @default(true)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(6)
+
+  userAchievements UserAchievement[]
+}
+
+model UserAchievement {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @db.Uuid
+  achievementId   String   @db.Uuid
+  unlockedAt      DateTime @default(now()) @db.Timestamptz(6)
+  contextMetadata Json?
+
+  user        User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  achievement Achievement @relation(fields: [achievementId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, achievementId])
+  @@index([userId, unlockedAt(sort: Desc)])
+}
+
+model Notification {
+  id          String           @id @default(uuid()) @db.Uuid
+  userId      String           @db.Uuid
+  type        NotificationType
+  title       String           @db.VarChar(160)
+  body        String           @db.VarChar(500)
+  actionUrl   String?          @db.VarChar(300)
+  metadata    Json?
+  readAt      DateTime?        @db.Timestamptz(6)
+  emailSentAt DateTime?        @db.Timestamptz(6)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt(sort: Desc)])
+}
+
+model NotificationPreference {
+  userId                  String  @id @db.Uuid
+  inAppSquadActivity      Boolean @default(true)
+  inAppReactions          Boolean @default(true)
+  inAppChallenges         Boolean @default(true)
+  inAppLeaderboards       Boolean @default(true)
+  emailWeeklyReport       Boolean @default(true)
+  emailSquadSummary       Boolean @default(true)
+  emailChallengeReminders Boolean @default(true)
+  quietHoursStart         String? @db.VarChar(5) // "22:00"
+  quietHoursEnd           String? @db.VarChar(5) // "07:00"
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model IntegrationAccount {
+  id                    String              @id @default(uuid()) @db.Uuid
+  userId                String              @db.Uuid
+  provider              IntegrationProvider
+  externalAthleteId     String              @db.VarChar(128)
+  accessTokenEncrypted  String?             @db.Text
+  refreshTokenEncrypted String?             @db.Text
+  apiKeyEncrypted       String?             @db.Text
+  tokenExpiresAt        DateTime?           @db.Timestamptz(6)
+  scopes                String[]
+  status                IntegrationStatus   @default(CONNECTED)
+  lastSyncedAt          DateTime?           @db.Timestamptz(6)
+  createdAt             DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime            @updatedAt @db.Timestamptz(6)
+
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  webhookEvents WebhookEvent[]
+
+  @@unique([userId, provider])
+  @@unique([provider, externalAthleteId])
+}
+
+model WebhookEvent {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  provider             IntegrationProvider
+  integrationAccountId String?                 @db.Uuid
+  externalEventId      String                  @unique @db.VarChar(160)
+  eventType            String                  @db.VarChar(80)
+  payload              Json
+  signatureVerified    Boolean                 @default(false)
+  processingStatus     WebhookProcessingStatus @default(RECEIVED)
+  processedAt          DateTime?               @db.Timestamptz(6)
+  errorMessage         String?                 @db.VarChar(1000)
+  receivedAt           DateTime                @default(now()) @db.Timestamptz(6)
+
+  integrationAccount IntegrationAccount? @relation(fields: [integrationAccountId], references: [id], onDelete: SetNull)
+
+  @@index([provider, processingStatus, receivedAt])
+}
+
+model AdminUser {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @unique @db.Uuid
+  role        AdminRole @default(MODERATOR)
+  permissions String[]
+  grantedById String?   @db.Uuid
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime  @updatedAt @db.Timestamptz(6)
+
+  user                User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scoringRuleVersions ScoringRuleVersion[]
+  resolvedReports     Report[]
+  auditLogs           AuditLog[]
+}
+
+model Report {
+  id                String           @id @default(uuid()) @db.Uuid
+  reporterId        String           @db.Uuid
+  targetType        ReportTargetType
+  targetId          String           @db.Uuid
+  reason            String           @db.VarChar(120)
+  details           String?          @db.VarChar(1500)
+  status            ReportStatus     @default(OPEN)
+  resolvedByAdminId String?          @db.Uuid
+  resolutionNotes   String?          @db.VarChar(1000)
+  resolvedAt        DateTime?        @db.Timestamptz(6)
+  createdAt         DateTime         @default(now()) @db.Timestamptz(6)
+
+  reporter        User       @relation("ReportSubmitter", fields: [reporterId], references: [id], onDelete: Cascade)
+  resolvedByAdmin AdminUser? @relation(fields: [resolvedByAdminId], references: [id])
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([targetType, targetId])
+}
+
+model AuditLog {
+  id           String   @id @default(uuid()) @db.Uuid
+  actorUserId  String?  @db.Uuid
+  actorAdminId String?  @db.Uuid
+  action       String   @db.VarChar(120)
+  entityType   String   @db.VarChar(80)
+  entityId     String?  @db.VarChar(120)
+  beforeState  Json?
+  afterState   Json?
+  ipAddress    String?  @db.VarChar(64)
+  reason       String?  @db.VarChar(500)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  actorUser  User?      @relation("AuditActorUser", fields: [actorUserId], references: [id], onDelete: SetNull)
+  actorAdmin AdminUser? @relation(fields: [actorAdminId], references: [id], onDelete: SetNull)
+
+  @@index([entityType, entityId])
+  @@index([createdAt(sort: Desc)])
+}
+
+model PlatformConfig {
+  key         String   @id @db.VarChar(80)
+  value       Json
+  description String?  @db.VarChar(300)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+}

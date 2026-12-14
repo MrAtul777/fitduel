@@ -1,0 +1,67 @@
+name: fitduel
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: fitduel-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fitduel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fitduel_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-fitduel_dev}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - fitduel_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fitduel} -d ${POSTGRES_DB:-fitduel_dev}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: fitduel-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - fitduel_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    container_name: fitduel-minio
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-fitduel_minio}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-fitduel_minio_secret}
+    ports:
+      - "${S3_PORT:-9000}:9000"
+      - "${S3_CONSOLE_PORT:-9001}:9001"
+    volumes:
+      - fitduel_miniodata:/data
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: fitduel-minio-init
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 3;
+      mc alias set local http://minio:9000 $${S3_ACCESS_KEY_ID:-fitduel_minio} $${S3_SECRET_ACCESS_KEY:-fitduel_minio_secret};
+      mc mb --ignore-existing local/$${S3_BUCKET_NAME:-fitduel-media};
+      exit 0;
+      "
+
+volumes:
+  fitduel_pgdata:
+  fitduel_redisdata:
+  fitduel_miniodata:

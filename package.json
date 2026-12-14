@@ -1,0 +1,28 @@
+{
+  "name": "fitduel-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Multi-Activity Social Fitness & Consistency Platform — Showing Up Beats Showing Off",
+  "packageManager": "pnpm@10.6.2",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel -r run dev",
+    "dev:web": "pnpm --filter @fitduel/web dev",
+    "dev:api": "pnpm --filter @fitduel/api dev",
+    "build": "pnpm --filter @fitduel/shared build && pnpm --filter @fitduel/api build && pnpm --filter @fitduel/web build",
+    "typecheck": "pnpm --filter @fitduel/shared typecheck && pnpm --filter @fitduel/api typecheck && pnpm --filter @fitduel/web typecheck",
+    "test": "pnpm -r run test",
+    "lint": "pnpm -r run lint",
+    "db:validate": "pnpm --filter @fitduel/api db:validate",
+    "db:generate": "pnpm --filter @fitduel/api db:generate",
+    "db:migrate": "pnpm --filter @fitduel/api db:migrate",
+    "db:seed": "pnpm --filter @fitduel/api db:seed",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.3"
+  }
+}
