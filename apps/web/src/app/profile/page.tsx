@@ -1,7 +1,15 @@
 "use client";
 
-import React, { useState } from "react";
-import { Award, Download, Lock, Scale, Settings, Sparkles } from "lucide-react";
+import React, { useMemo, useState } from "react";
+import {
+  ATHLETE_RANK_LADDER,
+  BADGE_CASE_CATEGORIES,
+  BADGE_CASE_CATEGORY_LABELS,
+  BADGE_RANK_TIERS,
+  type BadgeCaseCategory,
+  type BadgeRankTier
+} from "@fitduel/shared";
+import { Award, Crown, Download, Lock, Scale, Settings, Sparkles } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -13,13 +21,16 @@ import {
 } from "recharts";
 import { ResponsiveAppShell } from "@/components/layout/ResponsiveAppShell";
 import {
+  AchievementBadgeCard,
+  AthleteRankBadge,
   Badge,
   Button,
   Card,
-  EmptyState,
-  ErrorState,
+  ConsistencyCaseBadge,
+  GameRankCrest,
   Input,
-  Skeleton,
+  LevelUpShowcaseCard,
+  Select,
   SuccessBanner
 } from "@/components/ui/primitives";
 import { usePreviewStore } from "@/context/PreviewStoreContext";
@@ -33,17 +44,6 @@ const WEEKLY_XP_HISTORY = [
   { week: "This Wk", xp: 152, activeDays: 4 }
 ];
 
-const ACHIEVEMENT_BADGES = [
-  { code: "FIRST_WORKOUT", title: "First Workout", category: "Consistency", unlocked: true },
-  { code: "THREE_ACTIVE_DAYS", title: "Three Active Days", category: "Consistency", unlocked: true },
-  { code: "FOUR_WEEK_CONSISTENCY", title: "4-Week Consistency", category: "Consistency", unlocked: true },
-  { code: "FIRST_PB", title: "First Personal Best", category: "Improvement", unlocked: true },
-  { code: "STRONGER_MONTH", title: "Stronger Than Last Month", category: "Improvement", unlocked: true },
-  { code: "FIRST_SQUAD", title: "First Squad", category: "Social", unlocked: true },
-  { code: "FIRST_5K", title: "First 5K", category: "Activity", unlocked: true },
-  { code: "FIRST_100_SETS", title: "First 100 Gym Sets", category: "Activity", unlocked: false }
-];
-
 export default function ProfileAndAnalyticsPage() {
   const {
     userProfile,
@@ -51,35 +51,42 @@ export default function ProfileAndAnalyticsPage() {
     activities,
     currentUserId,
     computedSummary,
+    athleteRank,
+    badges,
     measurements,
     addMeasurement,
     updatePrivacyAndIntegrations,
-    screenState,
-    setScreenState
+    exportUserData
   } = usePreviewStore();
 
   const [weightInput, setWeightInput] = useState("74.9");
   const [waistInput, setWaistInput] = useState("82.6");
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [rankFilter, setRankFilter] = useState<"ALL" | BadgeRankTier>("ALL");
+  const [caseFilter, setCaseFilter] = useState<"ALL" | BadgeCaseCategory>("ALL");
 
   const myWorkouts = activities.filter((a) => a.userId === currentUserId);
+  const unlockedCount = useMemo(() => badges.filter((b) => b.unlocked).length, [badges]);
+  const filteredBadges = useMemo(
+    () =>
+      badges.filter((b) => {
+        if (rankFilter !== "ALL" && b.rankTier !== rankFilter) return false;
+        if (caseFilter !== "ALL" && b.caseCategory !== caseFilter) return false;
+        return true;
+      }),
+    [badges, rankFilter, caseFilter]
+  );
 
-  function handleSaveMeasurement(e: React.FormEvent) {
+  async function handleSaveMeasurement(e: React.FormEvent) {
     e.preventDefault();
     const w = Number(weightInput);
     if (!w || w < 25) return;
-    addMeasurement(w, Number(waistInput) || undefined, "Private self-tracking entry");
+    await addMeasurement(w, Number(waistInput) || undefined, "Private self-tracking entry");
     setFeedback("Saved private body measurement (strictly hidden from public & squad profiles).");
   }
 
-  function handleExportData() {
-    const payload = {
-      exportedAt: new Date().toISOString(),
-      profile: userProfile,
-      summary: computedSummary,
-      activitiesCount: myWorkouts.length,
-      privateMeasurements: measurements
-    };
+  async function handleExportData() {
+    const payload = await exportUserData();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -87,7 +94,7 @@ export default function ProfileAndAnalyticsPage() {
     link.download = `fitduel-export-${userProfile.username}.json`;
     link.click();
     URL.revokeObjectURL(url);
-    setFeedback("Downloaded self-service GDPR / Privacy JSON archive.");
+    setFeedback("Downloaded self-service GDPR / Privacy JSON archive from live API.");
   }
 
   return (
@@ -101,7 +108,12 @@ export default function ProfileAndAnalyticsPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-xl font-bold text-white sm:text-2xl">{userProfile.fullName}</h1>
-              <Badge tone="xp">Level {computedSummary.levelInfo.level}</Badge>
+              <AthleteRankBadge level={computedSummary.levelInfo.level} fullTitle />
+              <ConsistencyCaseBadge
+                activeDays={computedSummary.activeDaysThisWeek}
+                targetDays={userProfile.weeklyTargetDays}
+                streakWeeks={computedSummary.targetStreakWeeks ?? 5}
+              />
               <Badge tone="neutral">{userProfile.profileVisibility.replace("_", " ")}</Badge>
             </div>
             <p className="mt-0.5 text-xs text-slate-400">
@@ -115,7 +127,7 @@ export default function ProfileAndAnalyticsPage() {
         <Button
           variant="outline"
           size="md"
-          onClick={handleExportData}
+          onClick={() => void handleExportData()}
           className="w-full shrink-0 sm:w-auto"
         >
           <Download className="h-4 w-4" />
@@ -129,32 +141,20 @@ export default function ProfileAndAnalyticsPage() {
         </div>
       ) : null}
 
-      {screenState === "skeleton" ? (
-        <div className="space-y-4">
-          <Skeleton className="h-28 w-full" />
-          <Skeleton className="h-60 w-full" />
-        </div>
-      ) : null}
+      <div className="space-y-5">
+          {/* Game-Style Level-Up Showcase Banner */}
+          <LevelUpShowcaseCard
+            level={computedSummary.levelInfo.level}
+            lifetimeXp={computedSummary.lifetimeXp}
+            xpIntoLevel={computedSummary.levelInfo.xpIntoLevel}
+            xpNeededForNextLevel={computedSummary.levelInfo.xpNeededForNextLevel}
+            progressPct={computedSummary.levelInfo.progressPct}
+            currentRankTitle={athleteRank.current.title}
+            nextRankTitle={athleteRank.next?.title ?? null}
+            nextRankMinLevel={athleteRank.next?.minLevel ?? null}
+          />
 
-      {screenState === "error" ? (
-        <ErrorState
-          message="Could not load personal analytics history."
-          onRetry={() => setScreenState("ready")}
-        />
-      ) : null}
-
-      {screenState === "empty" ? (
-        <EmptyState
-          title="No historical analytics yet"
-          description="Complete workouts across weeks to unlock personal XP growth and strength charts."
-          actionLabel="Restore Profile Analytics"
-          onAction={() => setScreenState("ready")}
-        />
-      ) : null}
-
-      {screenState === "ready" ? (
-        <div className="space-y-5">
-          {/* Lifetime Stats & Level Progress */}
+          {/* Lifetime Stats Strip */}
           <Card>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <div className="rounded-xl border border-white/[0.08] bg-canvas p-3.5">
@@ -180,25 +180,6 @@ export default function ProfileAndAnalyticsPage() {
                 <div className="mt-1 text-xl font-extrabold text-consistency-bright tabular-nums">
                   {squads.length}
                 </div>
-              </div>
-            </div>
-
-            <div className="mt-4">
-              <div className="flex justify-between text-xs text-slate-400 tabular-nums">
-                <span>
-                  Level {computedSummary.levelInfo.level} ({computedSummary.levelInfo.xpIntoLevel}{" "}
-                  XP into level)
-                </span>
-                <span>
-                  {computedSummary.levelInfo.xpNeededForNextLevel} XP to Level{" "}
-                  {computedSummary.levelInfo.level + 1}
-                </span>
-              </div>
-              <div className="mt-1.5 h-2.5 w-full overflow-hidden rounded-full bg-canvas">
-                <div
-                  className="h-full rounded-full bg-xp"
-                  style={{ width: `${computedSummary.levelInfo.progressPct}%` }}
-                />
               </div>
             </div>
           </Card>
@@ -243,39 +224,121 @@ export default function ProfileAndAnalyticsPage() {
             </div>
           </Card>
 
-          {/* Achievements & Unlocked Badges */}
+          {/* Athlete League Rank Ladder (Rookie -> Diamond) */}
           <Card>
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Award className="h-4 w-4 text-xp-bright" />
-                <h2 className="text-base font-bold text-white">Achievements &amp; Milestones</h2>
+                <Crown className="h-4 w-4 text-amber-300" />
+                <div>
+                  <h2 className="text-base font-bold text-white">Athlete League Rank Ladder</h2>
+                  <p className="text-xs text-slate-400">
+                    Current League: <strong className="text-white">{athleteRank.current.title}</strong>
+                    {athleteRank.next
+                      ? ` • ${athleteRank.levelsToNextRank} level${athleteRank.levelsToNextRank === 1 ? "" : "s"} to ${athleteRank.next.title}`
+                      : " • Highest League Achieved"}
+                  </p>
+                </div>
               </div>
-              <Badge tone="consistency">
-                {ACHIEVEMENT_BADGES.filter((b) => b.unlocked).length} / {ACHIEVEMENT_BADGES.length}{" "}
-                Unlocked
-              </Badge>
+              <AthleteRankBadge level={computedSummary.levelInfo.level} fullTitle />
             </div>
 
-            <div className="grid items-stretch gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {ACHIEVEMENT_BADGES.map((b) => (
-                <div
-                  key={b.code}
-                  className={`flex flex-col justify-between rounded-xl border p-3.5 ${
-                    b.unlocked
-                      ? "border-emerald-500/30 bg-canvas text-white"
-                      : "border-dashed border-white/15 bg-canvas/40 text-slate-500"
-                  }`}
-                >
-                  <div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wider text-consistency-bright">
-                      {b.category}
+            <div className="grid gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+              {ATHLETE_RANK_LADDER.map((rankStep) => {
+                const isCurrent = rankStep.tier === athleteRank.current.tier;
+                const isReached = computedSummary.levelInfo.level >= rankStep.minLevel;
+                return (
+                  <div
+                    key={rankStep.tier}
+                    className={`flex flex-col items-center justify-between rounded-2xl border p-3.5 text-center transition ${
+                      isCurrent
+                        ? "fd-badge-shimmer relative overflow-hidden border-amber-400/55 bg-gradient-to-b from-amber-950/35 to-canvas shadow-[0_0_20px_rgba(245,158,11,0.14)]"
+                        : isReached
+                          ? "border-emerald-500/35 bg-canvas text-white"
+                          : "border-dashed border-white/15 bg-canvas/45 text-slate-400"
+                    }`}
+                  >
+                    <GameRankCrest
+                      level={isCurrent ? computedSummary.levelInfo.level : rankStep.minLevel}
+                      tierOverride={rankStep.tier}
+                      size="md"
+                      locked={!isReached}
+                      animated={isCurrent}
+                      showLevel={isReached}
+                    />
+                    <div className="mt-2">
+                      {isCurrent ? (
+                        <span className="mb-1 inline-block rounded-md bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-300">
+                          Current Rank
+                        </span>
+                      ) : null}
+                      <div className="text-xs font-black text-white">{rankStep.title}</div>
+                      <p className="mt-0.5 text-[10px] leading-snug text-slate-400">
+                        {rankStep.tagline}
+                      </p>
                     </div>
-                    <div className="mt-1 text-sm font-bold">{b.title}</div>
+                    <div className="mt-2 w-full border-t border-white/[0.06] pt-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 tabular-nums">
+                      {rankStep.maxLevel
+                        ? `LVL ${rankStep.minLevel}–${rankStep.maxLevel}`
+                        : `LVL ${rankStep.minLevel}+`}
+                    </div>
                   </div>
-                  <div className="mt-2 text-[11px] font-medium">
-                    {b.unlocked ? "Unlocked ✓" : "In Progress (76/100 sets)"}
-                  </div>
+                );
+              })}
+            </div>
+          </Card>
+
+          {/* Achievements & Multi-Tier Case Badges */}
+          <Card>
+            <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Award className="h-4 w-4 text-xp-bright" />
+                  <h2 className="text-base font-bold text-white">
+                    Rank &amp; Case Badges Vault
+                  </h2>
+                  <Badge tone="consistency">
+                    {unlockedCount} / {badges.length} Unlocked
+                  </Badge>
                 </div>
+                <p className="mt-0.5 text-xs text-slate-400">
+                  Badges awarded dynamically across Bronze–Diamond ranks and 6 fair-play fitness cases.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  controlSize="sm"
+                  aria-label="Filter badges by rank tier"
+                  value={rankFilter}
+                  onChange={(e) => setRankFilter(e.target.value as "ALL" | BadgeRankTier)}
+                >
+                  <option value="ALL">All Ranks ({badges.length})</option>
+                  {BADGE_RANK_TIERS.map((tier) => (
+                    <option key={tier} value={tier}>
+                      {tier} Rank
+                    </option>
+                  ))}
+                </Select>
+
+                <Select
+                  controlSize="sm"
+                  aria-label="Filter badges by case category"
+                  value={caseFilter}
+                  onChange={(e) => setCaseFilter(e.target.value as "ALL" | BadgeCaseCategory)}
+                >
+                  <option value="ALL">All Cases</option>
+                  {BADGE_CASE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {BADGE_CASE_CATEGORY_LABELS[cat]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            </div>
+
+            <div className="grid items-stretch gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {filteredBadges.map((b) => (
+                <AchievementBadgeCard key={b.code} badge={b} />
               ))}
             </div>
           </Card>
@@ -315,7 +378,7 @@ export default function ProfileAndAnalyticsPage() {
 
               {/* Clean Uniform 40px Grid Form — Never Misaligns on Mobile */}
               <form
-                onSubmit={handleSaveMeasurement}
+                onSubmit={(e) => void handleSaveMeasurement(e)}
                 className="mt-4 grid grid-cols-2 gap-2 pt-2 sm:grid-cols-[1fr_1fr_auto]"
               >
                 <Input
@@ -361,7 +424,7 @@ export default function ProfileAndAnalyticsPage() {
                       <strong className="text-white">
                         {userProfile.weeklyTargetDays} Active Days/wk
                       </strong>
-                    </span>
+                    </span>{" "}
                     {userProfile.scheduledNextWeekTargetDays ? (
                       <Badge tone="consistency">
                         Next Mon: {userProfile.scheduledNextWeekTargetDays}d
@@ -384,7 +447,7 @@ export default function ProfileAndAnalyticsPage() {
                           size="sm"
                           variant={selected ? "primary" : "outline"}
                           onClick={() => {
-                            updatePrivacyAndIntegrations({ scheduleWeeklyTarget: d });
+                            void updatePrivacyAndIntegrations({ scheduleWeeklyTarget: d });
                             setFeedback(
                               `Scheduled ${d} active days/week target starting next Monday.`
                             );
@@ -406,7 +469,7 @@ export default function ProfileAndAnalyticsPage() {
                     type="checkbox"
                     checked={userProfile.hideExactLocation}
                     onChange={(e) =>
-                      updatePrivacyAndIntegrations({ hideExactLocation: e.target.checked })
+                      void updatePrivacyAndIntegrations({ hideExactLocation: e.target.checked })
                     }
                     className="h-4 w-4 accent-emerald-500"
                   />
@@ -418,7 +481,7 @@ export default function ProfileAndAnalyticsPage() {
                     type="checkbox"
                     checked={userProfile.hideBodyMeasurements}
                     onChange={(e) =>
-                      updatePrivacyAndIntegrations({ hideBodyMeasurements: e.target.checked })
+                      void updatePrivacyAndIntegrations({ hideBodyMeasurements: e.target.checked })
                     }
                     className="h-4 w-4 accent-emerald-500"
                   />
@@ -427,7 +490,6 @@ export default function ProfileAndAnalyticsPage() {
             </Card>
           </div>
         </div>
-      ) : null}
     </ResponsiveAppShell>
   );
 }

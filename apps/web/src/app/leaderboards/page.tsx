@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ACTIVITY_CATEGORIES,
   ACTIVITY_CATEGORY_META,
   type ActivityCategory,
-  DEFAULT_SCORING_RULES_V1,
+  computeLevelProgress,
   type LeaderboardType
 } from "@fitduel/shared";
 import { ArrowDown, ArrowUp, Info, Minus, Share2, Trophy, X } from "lucide-react";
@@ -20,14 +20,18 @@ import {
 } from "recharts";
 import { ResponsiveAppShell } from "@/components/layout/ResponsiveAppShell";
 import {
+  AthleteRankBadge,
   Badge,
   Button,
   Card,
+  ConsistencyCaseBadge,
   EmptyState,
-  ErrorState,
+  GameRankCrest,
+  ImprovementCaseBadge,
+  RankBadge,
+  RoleCaseBadge,
   SegmentedTabs,
-  Select,
-  Skeleton
+  Select
 } from "@/components/ui/primitives";
 import { ShareCardModal } from "@/components/share/ShareCardModal";
 import { type PreviewSquadMember, usePreviewStore } from "@/context/PreviewStoreContext";
@@ -65,8 +69,7 @@ export default function LeaderboardsPage() {
     squads,
     setActiveSquadId,
     userProfile,
-    screenState,
-    setScreenState
+    scoringRules
   } = usePreviewStore();
 
   const [boardType, setBoardType] = useState<LeaderboardType>("CONSISTENCY");
@@ -74,6 +77,17 @@ export default function LeaderboardsPage() {
   const [selectedSport, setSelectedSport] = useState<ActivityCategory>("RUNNING");
   const [inspectedMember, setInspectedMember] = useState<PreviewSquadMember | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
+
+  useEffect(() => {
+    if (!inspectedMember) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setInspectedMember(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [inspectedMember]);
 
   const consistencyRows = useMemo(() => {
     const sorted = [...activeSquad.members].sort((a, b) => {
@@ -84,7 +98,7 @@ export default function LeaderboardsPage() {
 
     let lastScore = -1;
     let lastRank = 1;
-    return sorted.map((m, idx) => {
+    const rows = sorted.map((m, idx) => {
       const pct = Math.min(Math.round((m.activeDaysThisWeek / m.weeklyTargetDays) * 100), 100);
       const displayPct =
         period === "MONTHLY" ? Math.min(pct + (m.targetStreakWeeks > 3 ? 4 : -3), 100) : pct;
@@ -93,6 +107,8 @@ export default function LeaderboardsPage() {
       lastRank = rank;
       return { member: m, scorePct: displayPct, rank };
     });
+    const rankOneCount = rows.filter((r) => r.rank === 1).length;
+    return rows.map((r) => ({ ...r, isTiedRankOne: r.rank === 1 && rankOneCount > 1 }));
   }, [activeSquad.members, period]);
 
   const improvementRows = useMemo(() => {
@@ -166,7 +182,7 @@ export default function LeaderboardsPage() {
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <Badge tone="consistency">Reset: Mon 00:00 ({userProfile.timezone})</Badge>
-            <Badge tone="xp">Cap: {DEFAULT_SCORING_RULES_V1.dailyXpCap} XP/day</Badge>
+            <Badge tone="xp">Cap: {scoringRules.dailyXpCap} XP/day</Badge>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
             Four-Leaderboard Arena
@@ -211,33 +227,8 @@ export default function LeaderboardsPage() {
         ]}
       />
 
-      {screenState === "skeleton" ? (
-        <div className="space-y-3">
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-40 w-full" />
-        </div>
-      ) : null}
-
-      {screenState === "error" ? (
-        <ErrorState
-          message="Could not calculate squad rankings from backend snapshot."
-          onRetry={() => setScreenState("ready")}
-        />
-      ) : null}
-
-      {screenState === "empty" ? (
-        <EmptyState
-          title="No squad rankings for this timeframe yet"
-          description="Invite friends to your squad or log a qualifying workout to populate the weekly board."
-          actionLabel="Restore Live Standings"
-          onAction={() => setScreenState("ready")}
-        />
-      ) : null}
-
       {/* 1. CONSISTENCY LEADERBOARD — Strict Fixed-Width Tabular Columns */}
-      {screenState === "ready" && boardType === "CONSISTENCY" ? (
+      {boardType === "CONSISTENCY" ? (
         <div className="space-y-5">
           <Card>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
@@ -273,69 +264,77 @@ export default function LeaderboardsPage() {
             </div>
 
             <div className="space-y-2">
-              {consistencyRows.map(({ member, scorePct, rank }) => (
-                <button
-                  key={member.userId}
-                  type="button"
-                  onClick={() => setInspectedMember(member)}
-                  className={`grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition hover:border-emerald-500/40 sm:grid-cols-[40px_1fr_116px_48px_68px] sm:px-4 ${
-                    member.userId === currentUserId
-                      ? "border-emerald-500/40 bg-consistency-muted/30"
-                      : "border-white/[0.08] bg-canvas"
-                  }`}
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas-subtle text-xs font-extrabold text-consistency-bright tabular-nums">
-                    #{rank}
-                  </span>
+              {consistencyRows.map(({ member, scorePct, rank, isTiedRankOne }) => {
+                const memberLevel =
+                  member.level ?? computeLevelProgress(member.allTimeXp, scoringRules).level;
+                return (
+                  <button
+                    key={member.userId}
+                    type="button"
+                    onClick={() => setInspectedMember(member)}
+                    className={`grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition hover:border-emerald-500/40 sm:grid-cols-[40px_1fr_116px_48px_68px] sm:px-4 ${
+                      member.userId === currentUserId
+                        ? "border-emerald-500/40 bg-consistency-muted/30"
+                        : "border-white/[0.08] bg-canvas"
+                    }`}
+                  >
+                    <RankBadge rank={rank} isTied={isTiedRankOne} />
 
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-canvas-subtle text-xs font-bold text-white xs:flex sm:flex">
-                      {member.avatarInitials}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="truncate text-sm font-semibold text-white">
-                          {member.name} {member.userId === currentUserId ? "(You)" : ""}
-                        </span>
-                        {scorePct === 100 ? (
-                          <Badge tone="consistency" className="hidden md:inline-flex">
-                            Target Met
-                          </Badge>
-                        ) : null}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full bg-canvas-subtle text-xs font-bold text-white xs:flex sm:flex">
+                        {member.avatarInitials}
                       </div>
-                      <div className="truncate text-xs text-slate-400 tabular-nums">
-                        {member.activeDaysThisWeek}/{member.weeklyTargetDays} days •{" "}
-                        {member.targetStreakWeeks}-wk streak
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-semibold text-white">
+                            {member.name} {member.userId === currentUserId ? "(You)" : ""}
+                          </span>
+                          <AthleteRankBadge
+                            level={memberLevel}
+                            showLevel={false}
+                            className="hidden sm:inline-flex"
+                          />
+                          <ConsistencyCaseBadge
+                            activeDays={member.activeDaysThisWeek}
+                            targetDays={member.weeklyTargetDays}
+                            streakWeeks={member.targetStreakWeeks}
+                            className="hidden md:inline-flex"
+                          />
+                        </div>
+                        <div className="truncate text-xs text-slate-400 tabular-nums">
+                          {member.activeDaysThisWeek}/{member.weeklyTargetDays} days •{" "}
+                          {member.targetStreakWeeks}-wk streak
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Fixed 116px Mon-Sun Spark Column — Vertically Aligned Across Every Row */}
-                  <div className="hidden w-[116px] items-center justify-center gap-1.5 sm:flex">
-                    {member.weekDaysCompleted.map((done, i) => (
-                      <span
-                        key={i}
-                        className={`h-3 w-3 rounded-[4px] ${
-                          done ? "bg-consistency" : "bg-canvas-subtle"
-                        }`}
-                      />
-                    ))}
-                  </div>
+                    {/* Fixed 116px Mon-Sun Spark Column — Vertically Aligned Across Every Row */}
+                    <div className="hidden w-[116px] items-center justify-center gap-1.5 sm:flex">
+                      {member.weekDaysCompleted.map((done, i) => (
+                        <span
+                          key={i}
+                          className={`h-3 w-3 rounded-[4px] ${
+                            done ? "bg-consistency" : "bg-canvas-subtle"
+                          }`}
+                        />
+                      ))}
+                    </div>
 
-                  {/* Fixed 48px Trend Column */}
-                  <div className="hidden justify-end sm:flex">
-                    {renderRankDelta(member.rankDelta)}
-                  </div>
+                    {/* Fixed 48px Trend Column */}
+                    <div className="hidden justify-end sm:flex">
+                      {renderRankDelta(member.rankDelta)}
+                    </div>
 
-                  {/* Fixed Right-Aligned Score Column */}
-                  <div className="flex flex-col items-end sm:block sm:text-right">
-                    <span className="text-base font-extrabold text-consistency-bright tabular-nums sm:text-lg">
-                      {scorePct}%
-                    </span>
-                    <span className="sm:hidden">{renderRankDelta(member.rankDelta)}</span>
-                  </div>
-                </button>
-              ))}
+                    {/* Fixed Right-Aligned Score Column */}
+                    <div className="flex flex-col items-end sm:block sm:text-right">
+                      <span className="text-base font-extrabold text-consistency-bright tabular-nums sm:text-lg">
+                        {scorePct}%
+                      </span>
+                      <span className="sm:hidden">{renderRankDelta(member.rankDelta)}</span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           </Card>
 
@@ -414,7 +413,7 @@ export default function LeaderboardsPage() {
       ) : null}
 
       {/* 2. PERSONAL IMPROVEMENT LEADERBOARD — Matching Rank Column For All Rows */}
-      {screenState === "ready" && boardType === "IMPROVEMENT" ? (
+      {boardType === "IMPROVEMENT" ? (
         <div className="space-y-5">
           <Card>
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
@@ -430,46 +429,56 @@ export default function LeaderboardsPage() {
             </div>
 
             <div className="space-y-2">
-              {improvementRows.unlocked.map((member, idx) => (
-                <button
-                  key={member.userId}
-                  type="button"
-                  onClick={() => setInspectedMember(member)}
-                  className={`grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition hover:border-violet-500/40 sm:grid-cols-[40px_1fr_48px_84px] sm:px-4 ${
-                    member.userId === currentUserId
-                      ? "border-violet-500/40 bg-improve-muted/30"
-                      : "border-white/[0.08] bg-canvas"
-                  }`}
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas-subtle text-xs font-extrabold text-improve-bright tabular-nums">
-                    #{idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-white">
-                      {member.name} {member.userId === currentUserId ? "(You)" : ""}
+              {improvementRows.unlocked.map((member, idx) => {
+                const memberLevel =
+                  member.level ?? computeLevelProgress(member.allTimeXp, scoringRules).level;
+                return (
+                  <button
+                    key={member.userId}
+                    type="button"
+                    onClick={() => setInspectedMember(member)}
+                    className={`grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition hover:border-violet-500/40 sm:grid-cols-[40px_1fr_48px_auto] sm:px-4 ${
+                      member.userId === currentUserId
+                        ? "border-violet-500/40 bg-improve-muted/30"
+                        : "border-white/[0.08] bg-canvas"
+                    }`}
+                  >
+                    <RankBadge rank={idx + 1} />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-white">
+                          {member.name} {member.userId === currentUserId ? "(You)" : ""}
+                        </span>
+                        <AthleteRankBadge
+                          level={memberLevel}
+                          showLevel={false}
+                          className="hidden sm:inline-flex"
+                        />
+                      </div>
+                      <div className="truncate text-xs text-slate-400">
+                        {member.calibratingWorkoutsCount} baseline workouts • Normalized rate
+                      </div>
                     </div>
-                    <div className="truncate text-xs text-slate-400">
-                      {member.calibratingWorkoutsCount} baseline workouts • Normalized rate
+                    <div className="hidden justify-end sm:flex">
+                      {renderRankDelta(member.rankDelta)}
                     </div>
-                  </div>
-                  <div className="hidden justify-end sm:flex">
-                    {renderRankDelta(member.rankDelta)}
-                  </div>
-                  <div className="flex justify-end">
-                    <Badge tone="improve">+{member.improvement30dPct}%</Badge>
-                  </div>
-                </button>
-              ))}
+                    <div className="flex justify-end">
+                      <ImprovementCaseBadge
+                        improvementPct={member.improvement30dPct}
+                        calibratingWorkoutsCount={member.calibratingWorkoutsCount}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
 
-              {/* Calibrating Rows Include Matching 36px/40px Rank Box So Names Align Vertically */}
+              {/* Calibrating Rows Include Matching RankBadge So Names Align Vertically */}
               {improvementRows.calibrating.map((member) => (
                 <div
                   key={member.userId}
-                  className="grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border border-dashed border-white/15 bg-canvas/60 px-3.5 py-3 sm:grid-cols-[40px_1fr_48px_84px] sm:px-4"
+                  className="grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border border-dashed border-white/15 bg-canvas/60 px-3.5 py-3 sm:grid-cols-[40px_1fr_48px_auto] sm:px-4"
                 >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas-subtle text-xs font-bold text-slate-500">
-                    —
-                  </span>
+                  <RankBadge rank={null} isCalibrating />
                   <div className="min-w-0">
                     <div className="truncate text-sm font-semibold text-slate-300">
                       {member.name}
@@ -480,7 +489,10 @@ export default function LeaderboardsPage() {
                   </div>
                   <div className="hidden sm:block" />
                   <div className="flex justify-end">
-                    <Badge tone="neutral">Calibrating</Badge>
+                    <ImprovementCaseBadge
+                      improvementPct={null}
+                      calibratingWorkoutsCount={member.calibratingWorkoutsCount}
+                    />
                   </div>
                 </div>
               ))}
@@ -535,7 +547,7 @@ export default function LeaderboardsPage() {
       ) : null}
 
       {/* 3. OVERALL ACHIEVEMENT (XP) LEADERBOARD */}
-      {screenState === "ready" && boardType === "ACHIEVEMENT" ? (
+      {boardType === "ACHIEVEMENT" ? (
         <Card>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
@@ -543,7 +555,7 @@ export default function LeaderboardsPage() {
                 Overall Achievement (XP) Leaderboard
               </h2>
               <p className="text-xs text-slate-400">
-                Daily workouts capped at {DEFAULT_SCORING_RULES_V1.dailyXpCap} XP/day so extreme volume never drowns out consistency.
+                Daily workouts capped at {scoringRules.dailyXpCap} XP/day so extreme volume never drowns out consistency.
               </p>
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -573,24 +585,27 @@ export default function LeaderboardsPage() {
                     : period === "ALL_TIME"
                       ? member.allTimeXp
                       : member.weeklyXp;
+              const memberLevel =
+                member.level ?? computeLevelProgress(member.allTimeXp, scoringRules).level;
 
               return (
                 <button
                   key={member.userId}
                   type="button"
                   onClick={() => setInspectedMember(member)}
-                  className={`grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition hover:border-orange-500/40 sm:grid-cols-[40px_1fr_48px_96px] sm:px-4 ${
+                  className={`grid w-full grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition hover:border-orange-500/40 sm:grid-cols-[40px_1fr_48px_auto] sm:px-4 ${
                     member.userId === currentUserId
                       ? "border-orange-500/40 bg-xp-muted/30"
                       : "border-white/[0.08] bg-canvas"
                   }`}
                 >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas-subtle text-xs font-extrabold text-xp-bright tabular-nums">
-                    #{idx + 1}
-                  </span>
+                  <RankBadge rank={idx + 1} />
                   <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-white">
-                      {member.name} {member.userId === currentUserId ? "(You)" : ""}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-semibold text-white">
+                        {member.name} {member.userId === currentUserId ? "(You)" : ""}
+                      </span>
+                      <AthleteRankBadge level={memberLevel} className="hidden sm:inline-flex" />
                     </div>
                     <div className="truncate text-xs text-slate-400">
                       {member.activeDaysThisWeek} active days this week
@@ -610,7 +625,7 @@ export default function LeaderboardsPage() {
       ) : null}
 
       {/* 4. ACTIVITY-SPECIFIC LEADERBOARD */}
-      {screenState === "ready" && boardType === "ACTIVITY_SPECIFIC" ? (
+      {boardType === "ACTIVITY_SPECIFIC" ? (
         <Card>
           <div className="mb-4">
             <h2 className="text-base font-bold text-white">Activity-Specific Leaderboards</h2>
@@ -640,29 +655,38 @@ export default function LeaderboardsPage() {
             />
           ) : (
             <div className="space-y-2">
-              {sportRows.map(({ member, value }, idx) => (
-                <div
-                  key={member.userId}
-                  className="grid grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border border-white/[0.08] bg-canvas px-4 py-3"
-                >
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-canvas-subtle text-xs font-extrabold text-consistency-bright">
-                    #{idx + 1}
-                  </span>
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-semibold text-white">
-                      {member.name} {member.userId === currentUserId ? "(You)" : ""}
+              {sportRows.map(({ member, value }, idx) => {
+                const memberLevel =
+                  member.level ?? computeLevelProgress(member.allTimeXp, scoringRules).level;
+                return (
+                  <div
+                    key={member.userId}
+                    className="grid grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border border-white/[0.08] bg-canvas px-4 py-3"
+                  >
+                    <RankBadge rank={idx + 1} />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-sm font-semibold text-white">
+                          {member.name} {member.userId === currentUserId ? "(You)" : ""}
+                        </span>
+                        <AthleteRankBadge
+                          level={memberLevel}
+                          showLevel={false}
+                          className="hidden sm:inline-flex"
+                        />
+                      </div>
+                      <div className="truncate text-xs text-slate-400">@{member.username}</div>
                     </div>
-                    <div className="truncate text-xs text-slate-400">@{member.username}</div>
+                    <Badge tone="consistency">
+                      {value}{" "}
+                      {ACTIVITY_CATEGORY_META[selectedSport].comparableLeaderboardUnit.replace(
+                        "_",
+                        " "
+                      )}
+                    </Badge>
                   </div>
-                  <Badge tone="consistency">
-                    {value}{" "}
-                    {ACTIVITY_CATEGORY_META[selectedSport].comparableLeaderboardUnit.replace(
-                      "_",
-                      " "
-                    )}
-                  </Badge>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </Card>
@@ -670,17 +694,39 @@ export default function LeaderboardsPage() {
 
       {/* Member Score Breakdown Modal */}
       {inspectedMember ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="member-breakdown-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setInspectedMember(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-canvas-elevated p-5">
             <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
-              <div className="flex items-center gap-2">
-                <Info className="h-4 w-4 text-consistency-bright" />
-                <h3 className="text-base font-bold text-white">
-                  Score Breakdown • {inspectedMember.name}
-                </h3>
+              <div className="flex items-center gap-3">
+                <GameRankCrest
+                  level={
+                    inspectedMember.level ??
+                    computeLevelProgress(inspectedMember.allTimeXp, scoringRules).level
+                  }
+                  size="sm"
+                  animated
+                />
+                <div>
+                  <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-consistency-bright">
+                    <Info className="h-3.5 w-3.5" />
+                    <span>Player Rank Card</span>
+                  </div>
+                  <h3 id="member-breakdown-modal-title" className="text-base font-bold text-white">
+                    {inspectedMember.name}
+                  </h3>
+                </div>
               </div>
               <button
                 type="button"
+                aria-label="Close score breakdown"
                 onClick={() => setInspectedMember(null)}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-white"
               >
@@ -688,7 +734,27 @@ export default function LeaderboardsPage() {
               </button>
             </div>
 
-            <div className="mt-4 space-y-2.5 text-xs">
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <AthleteRankBadge
+                level={
+                  inspectedMember.level ??
+                  computeLevelProgress(inspectedMember.allTimeXp, scoringRules).level
+                }
+                fullTitle
+              />
+              <RoleCaseBadge role={inspectedMember.role} scope="SQUAD" />
+              <ConsistencyCaseBadge
+                activeDays={inspectedMember.activeDaysThisWeek}
+                targetDays={inspectedMember.weeklyTargetDays}
+                streakWeeks={inspectedMember.targetStreakWeeks}
+              />
+              <ImprovementCaseBadge
+                improvementPct={inspectedMember.improvement30dPct}
+                calibratingWorkoutsCount={inspectedMember.calibratingWorkoutsCount}
+              />
+            </div>
+
+            <div className="mt-3.5 space-y-2.5 text-xs">
               <div className="flex justify-between rounded-xl border border-white/[0.08] bg-canvas p-3">
                 <span className="text-slate-400">Consistency Target Completion</span>
                 <strong className="text-consistency-bright tabular-nums">

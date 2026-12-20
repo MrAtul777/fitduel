@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { ACTIVITY_CATEGORY_META, REACTION_TYPES, type ReactionType } from "@fitduel/shared";
 import { CheckCircle2, MessageSquare, Share2, Trash2, X } from "lucide-react";
-import { Badge, Button } from "@/components/ui/primitives";
+import { Badge, Button, VerificationCaseBadge } from "@/components/ui/primitives";
 import { type PreviewActivity, usePreviewStore } from "@/context/PreviewStoreContext";
 
 const REACTION_EMOJI: Record<ReactionType, string> = {
@@ -26,28 +26,53 @@ export function ActivityDetailModal({
   const { currentUserId, toggleReaction, addComment, deleteActivity } = usePreviewStore();
   const [commentInput, setCommentInput] = useState("");
 
+  useEffect(() => {
+    if (!activity) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [activity, onClose]);
+
   if (!activity) return null;
   const meta = ACTIVITY_CATEGORY_META[activity.category];
   const isOwner = activity.userId === currentUserId;
 
-  function handleCommentSubmit(e: React.FormEvent) {
+  async function handleCommentSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!activity || !commentInput.trim()) return;
-    addComment(activity.id, commentInput);
+    await addComment(activity.id, commentInput);
     setCommentInput("");
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="activity-detail-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
       <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-canvas-border bg-canvas-elevated p-5">
         <div className="flex items-start justify-between gap-3 border-b border-canvas-border pb-3">
           <div>
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="consistency">{meta.shortLabel}</Badge>
               <Badge tone="xp">+{activity.awardedXp} XP</Badge>
+              <VerificationCaseBadge
+                status={activity.verificationStatus}
+                hasPersonalBest={activity.hasVerifiedPersonalBest}
+              />
               <Badge tone="neutral">{activity.sourceLabel}</Badge>
             </div>
-            <h3 className="mt-2 text-xl font-bold text-white">{activity.title}</h3>
+            <h3 id="activity-detail-modal-title" className="mt-2 text-xl font-bold text-white">
+              {activity.title}
+            </h3>
             <p className="text-xs text-slate-400">
               {activity.userName} (@{activity.username}) • {activity.localDate} at {activity.startTimeLabel}
             </p>
@@ -136,7 +161,7 @@ export function ActivityDetailModal({
                 <button
                   key={rt}
                   type="button"
-                  onClick={() => toggleReaction(activity.id, rt)}
+                  onClick={() => void toggleReaction(activity.id, rt)}
                   className={`rounded-full border px-3 py-1 text-xs font-medium transition ${
                     active
                       ? "border-emerald-500 bg-consistency-muted text-consistency-bright"
@@ -168,7 +193,7 @@ export function ActivityDetailModal({
             ))}
           </div>
 
-          <form onSubmit={handleCommentSubmit} className="mt-3 flex gap-2">
+          <form onSubmit={(e) => void handleCommentSubmit(e)} className="mt-3 flex gap-2">
             <input
               type="text"
               value={commentInput}
@@ -192,8 +217,7 @@ export function ActivityDetailModal({
             <Button
               variant="danger"
               onClick={() => {
-                deleteActivity(activity.id);
-                onClose();
+                void deleteActivity(activity.id).then(() => onClose());
               }}
               className="text-xs"
             >

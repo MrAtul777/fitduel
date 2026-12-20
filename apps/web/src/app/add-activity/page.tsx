@@ -7,7 +7,6 @@ import {
   ACTIVITY_CATEGORY_META,
   type ActivityCategory,
   type CalculableExercise,
-  DEFAULT_SCORING_RULES_V1,
   evaluateDailyActivityBucket
 } from "@fitduel/shared";
 import {
@@ -32,7 +31,7 @@ import {
   Skeleton,
   SuccessBanner
 } from "@/components/ui/primitives";
-import { usePreviewStore } from "@/context/PreviewStoreContext";
+import { createUniqueId, usePreviewStore } from "@/context/PreviewStoreContext";
 
 type LoggingMode = "MANUAL" | "SCREENSHOT_OCR" | "CSV_IMPORT" | "APP_SYNC";
 
@@ -73,8 +72,8 @@ export default function AddActivityPage() {
     logActivity,
     userProfile,
     updatePrivacyAndIntegrations,
-    screenState,
-    setScreenState
+    scoringRules,
+    ruleVersion
   } = usePreviewStore();
 
   const [mode, setMode] = useState<LoggingMode>("MANUAL");
@@ -164,7 +163,7 @@ export default function AddActivityPage() {
     const sameDayExisting = activities.filter(
       (a) => a.userId === currentUserId && a.localDate === localDate
     );
-    const before = evaluateDailyActivityBucket(sameDayExisting, DEFAULT_SCORING_RULES_V1);
+    const before = evaluateDailyActivityBucket(sameDayExisting, scoringRules);
     const candidate = {
       category,
       localDate,
@@ -176,7 +175,7 @@ export default function AddActivityPage() {
     };
     const after = evaluateDailyActivityBucket(
       [...sameDayExisting, candidate],
-      DEFAULT_SCORING_RULES_V1
+      scoringRules
     );
     return {
       incrementalXp: Math.max(after.awardedDailyXp - before.awardedDailyXp, 0),
@@ -193,12 +192,13 @@ export default function AddActivityPage() {
     distanceMeters,
     roundsInput,
     gymPb,
-    exercises
+    exercises,
+    scoringRules
   ]);
 
-  function handleManualSubmit(e: React.FormEvent) {
+  async function handleManualSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const res = logActivity({
+    const res = await logActivity({
       category,
       title: title.trim() || `${meta.shortLabel} Workout`,
       description: notes.trim() || "Logged via FitDuel Activity Tracker.",
@@ -213,9 +213,11 @@ export default function AddActivityPage() {
       sourceLabel: "Manual Log"
     });
     setSavedBanner(
-      `Workout saved! Earned +${res.awardedXp} XP${
-        res.dailyCapApplied ? " (100 XP daily cap reached)" : ""
-      }. Dashboard & Squad Leaderboards updated!`
+      res.flaggedForReview
+        ? "Activity saved and queued for Anti-Cheat moderation review due to an unusual metric. XP will unlock once verified!"
+        : `Workout saved! Earned +${res.awardedXp} XP${
+            res.dailyCapApplied ? ` (${scoringRules.dailyXpCap} XP daily cap reached)` : ""
+          }. Dashboard & Squad Leaderboards updated!`
     );
   }
 
@@ -250,9 +252,9 @@ export default function AddActivityPage() {
     }
   }
 
-  function handleConfirmOcr() {
+  async function handleConfirmOcr() {
     if (!ocrExtracted) return;
-    const res = logActivity({
+    const res = await logActivity({
       category: ocrExtracted.category,
       title: ocrExtracted.title,
       description: `Extracted from ${ocrExtracted.sourceApp} (${ocrExtracted.caloriesInfo} kcal informational) and confirmed by user.`,
@@ -300,11 +302,11 @@ export default function AddActivityPage() {
     ]);
   }
 
-  function handleConfirmCsvImport() {
+  async function handleConfirmCsvImport() {
     const nonDuplicates = csvRows.filter((r) => !r.isDuplicate);
     let totalXp = 0;
     for (const row of nonDuplicates) {
-      const res = logActivity({
+      const res = await logActivity({
         category: row.category,
         title: row.title,
         description: "Imported via validated CSV column mapper.",
@@ -326,7 +328,7 @@ export default function AddActivityPage() {
   return (
     <ResponsiveAppShell>
       <header className="mb-5">
-        <Badge tone="xp">Server-Governed XP Engine v1</Badge>
+        <Badge tone="xp">Server-Governed XP Engine v{ruleVersion}</Badge>
         <h1 className="mt-2 text-2xl font-bold tracking-tight text-white sm:text-3xl">
           Log Physical Activity
         </h1>
@@ -362,22 +364,8 @@ export default function AddActivityPage() {
         </div>
       ) : null}
 
-      {screenState === "skeleton" ? (
-        <div className="space-y-4">
-          <Skeleton className="h-24 w-full" />
-          <Skeleton className="h-64 w-full" />
-        </div>
-      ) : null}
-
-      {screenState === "error" ? (
-        <ErrorState
-          message="Activity ingestion service temporarily unavailable."
-          onRetry={() => setScreenState("ready")}
-        />
-      ) : null}
-
-      {screenState !== "skeleton" && screenState !== "error" && mode === "MANUAL" ? (
-        <form onSubmit={handleManualSubmit} className="grid items-start gap-5 lg:grid-cols-12">
+      {mode === "MANUAL" ? (
+        <form onSubmit={(e) => void handleManualSubmit(e)} className="grid items-start gap-5 lg:grid-cols-12">
           <Card className="space-y-5 lg:col-span-8">
             {/* Balanced Equal-Cell Category Grid (11 Categories + 1 Quick Walk Preset = 12 Equal Cells!) */}
             <div>
@@ -512,7 +500,7 @@ export default function AddActivityPage() {
                       setExercises((prev) => [
                         ...prev,
                         {
-                          exerciseCode: `ex_${Date.now()}`,
+                          exerciseCode: createUniqueId("ex"),
                           exerciseName: `Exercise ${prev.length + 1}`,
                           sets: [
                             { isWarmup: false, reps: 10, weightKg: 25 },
@@ -760,7 +748,7 @@ export default function AddActivityPage() {
                 <div className="flex justify-between text-xs text-slate-400 tabular-nums">
                   <span>Daily Cap Usage</span>
                   <strong className="text-white">
-                    {liveXpPreview.dayTotalAfter} / {DEFAULT_SCORING_RULES_V1.dailyXpCap} XP
+                    {liveXpPreview.dayTotalAfter} / {scoringRules.dailyXpCap} XP
                   </strong>
                 </div>
                 <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-canvas">
@@ -768,7 +756,7 @@ export default function AddActivityPage() {
                     className="h-full rounded-full bg-xp transition-all duration-300"
                     style={{
                       width: `${Math.min(
-                        (liveXpPreview.dayTotalAfter / DEFAULT_SCORING_RULES_V1.dailyXpCap) * 100,
+                        (liveXpPreview.dayTotalAfter / scoringRules.dailyXpCap) * 100,
                         100
                       )}%`
                     }}
@@ -790,7 +778,7 @@ export default function AddActivityPage() {
       ) : null}
 
       {/* Method B1: Screenshot OCR */}
-      {screenState === "ready" && mode === "SCREENSHOT_OCR" ? (
+      {mode === "SCREENSHOT_OCR" ? (
         <Card className="space-y-4">
           <div>
             <h2 className="text-base font-bold text-white">
@@ -892,7 +880,7 @@ export default function AddActivityPage() {
                 <code>SCREENSHOT_CONFIRMED</code>.
               </p>
               <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="primary" onClick={handleConfirmOcr}>
+                <Button type="button" variant="primary" onClick={() => void handleConfirmOcr()}>
                   <CheckCircle2 className="h-4 w-4" />
                   <span>Confirm &amp; Save Workout</span>
                 </Button>
@@ -906,7 +894,7 @@ export default function AddActivityPage() {
       ) : null}
 
       {/* Method B2: CSV Import */}
-      {screenState === "ready" && mode === "CSV_IMPORT" ? (
+      {mode === "CSV_IMPORT" ? (
         <Card className="space-y-4">
           <div>
             <h2 className="text-base font-bold text-white">
@@ -949,7 +937,7 @@ export default function AddActivityPage() {
                   </Badge>
                 </div>
               ))}
-              <Button type="button" variant="primary" onClick={handleConfirmCsvImport}>
+              <Button type="button" variant="primary" onClick={() => void handleConfirmCsvImport()}>
                 Confirm &amp; Import 2 Valid Workouts
               </Button>
             </div>
@@ -958,7 +946,7 @@ export default function AddActivityPage() {
       ) : null}
 
       {/* Method C: Connected Apps — Equal-Height Cards & Uniform 40px Buttons */}
-      {screenState === "ready" && mode === "APP_SYNC" ? (
+      {mode === "APP_SYNC" ? (
         <div className="space-y-4">
           {syncMessage ? <SuccessBanner message={syncMessage} /> : null}
           <div className="grid items-stretch gap-4 md:grid-cols-3">
@@ -1012,7 +1000,7 @@ export default function AddActivityPage() {
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => updatePrivacyAndIntegrations({ toggleProvider: prov.key })}
+                      onClick={() => void updatePrivacyAndIntegrations({ toggleProvider: prov.key })}
                       className="w-full"
                     >
                       {connected ? "Disconnect Provider" : "Connect Account"}

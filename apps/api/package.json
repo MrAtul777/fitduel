@@ -10,9 +10,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit",
-    "db:validate": "prisma validate",
-    "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
+    "db:validate": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js validate",
+    "db:generate": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js generate",
+    "db:migrate": "node --env-file-if-exists=../../.env ./node_modules/prisma/build/index.js migrate dev",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {

@@ -1,7 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
-import { ACTIVITY_CATEGORY_META, REACTION_TYPES, type ReactionType } from "@fitduel/shared";
+import React, { useEffect, useState } from "react";
+import {
+  ACTIVITY_CATEGORY_META,
+  computeLevelProgress,
+  REACTION_TYPES,
+  type ReactionType
+} from "@fitduel/shared";
 import {
   Check,
   Copy,
@@ -15,15 +20,18 @@ import {
 } from "lucide-react";
 import { ResponsiveAppShell } from "@/components/layout/ResponsiveAppShell";
 import {
+  AthleteRankBadge,
   Badge,
   Button,
   Card,
+  ConsistencyCaseBadge,
   EmptyState,
-  ErrorState,
   Input,
+  RoleCaseBadge,
   SegmentedTabs,
   Select,
-  Skeleton
+  SuccessBanner,
+  VerificationCaseBadge
 } from "@/components/ui/primitives";
 import { ActivityDetailModal } from "@/components/activities/ActivityDetailModal";
 import { ShareCardModal } from "@/components/share/ShareCardModal";
@@ -39,18 +47,20 @@ const REACTION_LABELS: Record<ReactionType, string> = {
 
 export default function SquadHubPage() {
   const {
+    hydrated,
+    isAuthenticated,
     currentUserId,
     activeSquad,
     squads,
     setActiveSquadId,
+    joinSquadByToken,
     createSquad,
     activities,
     toggleReaction,
     challenges,
     toggleChallengeJoin,
     createChallenge,
-    screenState,
-    setScreenState
+    scoringRules
   } = usePreviewStore();
 
   const [subTab, setSubTab] = useState<"FEED" | "CHALLENGES" | "MEMBERS">("FEED");
@@ -70,8 +80,42 @@ export default function SquadHubPage() {
   const [chalTitle, setChalTitle] = useState("");
   const [chalType, setChalType] = useState("WEEKLY_CONSISTENCY");
   const [chalTarget, setChalTarget] = useState("5 Active Days This Week");
+  const [siteOrigin, setSiteOrigin] = useState(
+    process.env.NEXT_PUBLIC_WEB_URL ?? "http://localhost:3000"
+  );
+  const [joinNotice, setJoinNotice] = useState<string | null>(null);
 
-  const inviteUrl = `http://localhost:3000/squad?join=${activeSquad.inviteToken}`;
+  useEffect(() => {
+    setSiteOrigin(window.location.origin);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated || !isAuthenticated) return;
+    const params = new URLSearchParams(window.location.search);
+    const joinToken = params.get("join");
+    if (joinToken) {
+      void joinSquadByToken(joinToken).then((matched) => {
+        if (matched) {
+          setJoinNotice(`Switched to "${matched.name}" via squad invite link!`);
+        }
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, isAuthenticated]);
+
+  useEffect(() => {
+    if (!newSquadOpen && !newChallengeOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (newSquadOpen) setNewSquadOpen(false);
+        if (newChallengeOpen) setNewChallengeOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [newSquadOpen, newChallengeOpen]);
+
+  const inviteUrl = `${siteOrigin}/squad?join=${activeSquad.inviteToken}`;
   const whatsappMessage = `Join my fitness squad "${activeSquad.name}" on FitDuel! Let's stay consistent together: ${inviteUrl}`;
 
   const squadMemberIds = new Set(activeSquad.members.map((m) => m.userId));
@@ -90,19 +134,19 @@ export default function SquadHubPage() {
     }
   }
 
-  function handleCreateSquad(e: React.FormEvent) {
+  async function handleCreateSquad(e: React.FormEvent) {
     e.preventDefault();
     if (!squadName.trim()) return;
-    createSquad({ name: squadName, description: squadDesc, privacy: squadPrivacy });
+    await createSquad({ name: squadName, description: squadDesc, privacy: squadPrivacy });
     setSquadName("");
     setSquadDesc("");
     setNewSquadOpen(false);
   }
 
-  function handleCreateChallenge(e: React.FormEvent) {
+  async function handleCreateChallenge(e: React.FormEvent) {
     e.preventDefault();
     if (!chalTitle.trim()) return;
-    createChallenge({
+    await createChallenge({
       title: chalTitle.trim(),
       challengeType: chalType,
       description: "Private squad accountability challenge created by squad member.",
@@ -150,6 +194,11 @@ export default function SquadHubPage() {
       </header>
 
       {/* WhatsApp & Copy Invite Banner — Identical 40px Height Controls */}
+      {joinNotice ? (
+        <div className="mb-4">
+          <SuccessBanner message={joinNotice} />
+        </div>
+      ) : null}
       <Card className="mb-5 border-emerald-500/30">
         <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
           <div className="min-w-0">
@@ -195,31 +244,8 @@ export default function SquadHubPage() {
         ]}
       />
 
-      {screenState === "skeleton" ? (
-        <div className="space-y-3">
-          <Skeleton className="h-32 w-full" />
-          <Skeleton className="h-32 w-full" />
-        </div>
-      ) : null}
-
-      {screenState === "error" ? (
-        <ErrorState
-          message="Unable to load squad accountability stream."
-          onRetry={() => setScreenState("ready")}
-        />
-      ) : null}
-
-      {screenState === "empty" ? (
-        <EmptyState
-          title="Your squad feed is quiet today"
-          description="Invite 3+ friends via WhatsApp or log a workout to kick off squad accountability."
-          actionLabel="Show Squad Activity"
-          onAction={() => setScreenState("ready")}
-        />
-      ) : null}
-
       {/* SUB-TAB 1: STRAVA-INSPIRED ACCOUNTABILITY FEED */}
-      {screenState === "ready" && subTab === "FEED" ? (
+      {subTab === "FEED" ? (
         <div className="space-y-3.5">
           {squadFeed.map((act) => {
             const meta = ACTIVITY_CATEGORY_META[act.category];
@@ -240,7 +266,12 @@ export default function SquadHubPage() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    <VerificationCaseBadge
+                      status={act.verificationStatus}
+                      hasPersonalBest={act.hasVerifiedPersonalBest}
+                      compact
+                    />
                     <Badge tone="neutral">{meta.shortLabel}</Badge>
                     <Badge tone="xp">+{act.awardedXp} XP</Badge>
                   </div>
@@ -300,7 +331,7 @@ export default function SquadHubPage() {
                         <button
                           key={rt}
                           type="button"
-                          onClick={() => toggleReaction(act.id, rt)}
+                          onClick={() => void toggleReaction(act.id, rt)}
                           className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-medium tabular-nums transition ${
                             reacted
                               ? "border-emerald-500 bg-consistency-muted text-consistency-bright"
@@ -343,7 +374,7 @@ export default function SquadHubPage() {
       ) : null}
 
       {/* SUB-TAB 2: CHALLENGES — Uniform Button Heights */}
-      {screenState === "ready" && subTab === "CHALLENGES" ? (
+      {subTab === "CHALLENGES" ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-xs text-slate-400">
@@ -378,7 +409,7 @@ export default function SquadHubPage() {
                   <Button
                     size="sm"
                     variant={c.joined ? "outline" : "primary"}
-                    onClick={() => toggleChallengeJoin(c.id)}
+                    onClick={() => void toggleChallengeJoin(c.id)}
                   >
                     {c.joined ? "Joined ✓ (Leave)" : "Join Challenge"}
                   </Button>
@@ -406,7 +437,7 @@ export default function SquadHubPage() {
       ) : null}
 
       {/* SUB-TAB 3: MEMBERS ROSTER */}
-      {screenState === "ready" && subTab === "MEMBERS" ? (
+      {subTab === "MEMBERS" ? (
         <Card>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -420,10 +451,8 @@ export default function SquadHubPage() {
 
           <div className="space-y-2">
             {activeSquad.members.map((m) => {
-              const pct = Math.min(
-                Math.round((m.activeDaysThisWeek / m.weeklyTargetDays) * 100),
-                100
-              );
+              const memberLevel =
+                m.level ?? computeLevelProgress(m.allTimeXp, scoringRules).level;
               return (
                 <div
                   key={m.userId}
@@ -434,19 +463,26 @@ export default function SquadHubPage() {
                       {m.avatarInitials}
                     </div>
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                      <div className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-white">
                         <span className="truncate">{m.name}</span>
-                        <Badge tone={m.role === "OWNER" ? "xp" : "neutral"}>{m.role}</Badge>
+                        <RoleCaseBadge role={m.role} scope="SQUAD" />
+                        <AthleteRankBadge
+                          level={memberLevel}
+                          showLevel={false}
+                          className="hidden sm:inline-flex"
+                        />
                       </div>
-                      <div className="truncate text-xs text-slate-400">
-                        @{m.username} • Goal: {m.weeklyTargetDays}d/wk
+                      <div className="truncate text-xs text-slate-400 tabular-nums">
+                        @{m.username} • Goal: {m.activeDaysThisWeek}/{m.weeklyTargetDays}d/wk
                       </div>
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <Badge tone="consistency">
-                      {m.activeDaysThisWeek}/{m.weeklyTargetDays} ({pct}%)
-                    </Badge>
+                    <ConsistencyCaseBadge
+                      activeDays={m.activeDaysThisWeek}
+                      targetDays={m.weeklyTargetDays}
+                      streakWeeks={m.targetStreakWeeks}
+                    />
                     <Badge tone="xp" className="hidden sm:inline-flex">
                       {m.weeklyXp} XP
                     </Badge>
@@ -460,15 +496,26 @@ export default function SquadHubPage() {
 
       {/* Create New Squad Modal */}
       {newSquadOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-squad-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewSquadOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <form
-            onSubmit={handleCreateSquad}
+            onSubmit={(e) => void handleCreateSquad(e)}
             className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-canvas-elevated p-5"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Create a New Squad</h3>
+              <h3 id="create-squad-modal-title" className="text-base font-bold text-white">
+                Create a New Squad
+              </h3>
               <button
                 type="button"
+                aria-label="Close create squad modal"
                 onClick={() => setNewSquadOpen(false)}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-white"
               >
@@ -521,15 +568,26 @@ export default function SquadHubPage() {
 
       {/* Create Challenge Modal */}
       {newChallengeOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="create-challenge-modal-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewChallengeOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <form
-            onSubmit={handleCreateChallenge}
+            onSubmit={(e) => void handleCreateChallenge(e)}
             className="w-full max-w-md space-y-4 rounded-2xl border border-white/10 bg-canvas-elevated p-5"
           >
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold text-white">Create Private Squad Challenge</h3>
+              <h3 id="create-challenge-modal-title" className="text-base font-bold text-white">
+                Create Private Squad Challenge
+              </h3>
               <button
                 type="button"
+                aria-label="Close create challenge modal"
                 onClick={() => setNewChallengeOpen(false)}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-white"
               >

@@ -1,22 +1,21 @@
 "use client";
 
-import React, { createContext, useContext, useMemo, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
   type ActivityCategory,
   type CalculableExercise,
   computeLevelProgress,
   DEFAULT_SCORING_RULES_V1,
-  evaluateDailyActivityBucket,
-  evaluateWeeklyConsistencyBonus,
+  type EvaluatedBadge,
+  evaluateUserBadges,
   type ReactionType,
+  resolveAthleteRank,
+  type ResolvedAthleteRank,
+  type ScoringRulesConfig,
   type VerificationStatus
 } from "@fitduel/shared";
-
-/**
- * NOTE (Section 27 Step 3 Compliance):
- * Realistic initial preview state clearly isolated from production persistence.
- * All XP values are computed dynamically through @fitduel/shared's versioned XP calculator.
- */
+import { apiFetch } from "@/lib/apiClient";
 
 export interface PreviewComment {
   id: string;
@@ -35,7 +34,7 @@ export interface PreviewActivity {
   category: ActivityCategory;
   title: string;
   description: string;
-  localDate: string; // YYYY-MM-DD (Current week Mon 2026-12-14 -> Sun 2026-12-20 or recent week)
+  localDate: string;
   startTimeLabel: string;
   durationSeconds: number;
   distanceMeters?: number;
@@ -43,9 +42,15 @@ export interface PreviewActivity {
   hasVerifiedPersonalBest?: boolean;
   exercises?: CalculableExercise[];
   verificationStatus: VerificationStatus;
-  sourceLabel: "Manual Log" | "Strava OAuth" | "Lyfta API" | "Hevy API" | "Screenshot OCR" | "CSV Import";
+  sourceLabel:
+    | "Manual Log"
+    | "Strava OAuth"
+    | "Lyfta API"
+    | "Hevy API"
+    | "Screenshot OCR"
+    | "CSV Import";
   awardedXp: number;
-  reactions: Record<ReactionType, string[]>; // array of userIds
+  reactions: Record<ReactionType, string[]>;
   comments: PreviewComment[];
 }
 
@@ -55,17 +60,18 @@ export interface PreviewSquadMember {
   username: string;
   avatarInitials: string;
   role: "OWNER" | "ADMIN" | "MEMBER";
+  level?: number;
   weeklyTargetDays: number;
   activeDaysThisWeek: number;
   targetStreakWeeks: number;
   weeklyXp: number;
   monthlyXp: number;
   allTimeXp: number;
-  improvement30dPct: number | null; // null if calibrating (<6 workouts)
+  improvement30dPct: number | null;
   calibratingWorkoutsCount: number;
   rankDelta: number;
-  weekDaysCompleted: boolean[]; // Mon..Sun
-  categoryMetrics: Partial<Record<ActivityCategory, number>>; // km, m, working_sets, or minutes
+  weekDaysCompleted: boolean[];
+  categoryMetrics: Partial<Record<ActivityCategory, number>>;
 }
 
 export interface PreviewSquad {
@@ -110,433 +116,58 @@ export interface PreviewMeasurement {
   notes?: string;
 }
 
-export type ScreenSimulateState = "ready" | "skeleton" | "empty" | "error";
+export interface UserProfileData {
+  id: string;
+  email: string;
+  username: string;
+  onboardingCompleted: boolean;
+  fullName: string;
+  avatarInitials: string;
+  bio: string;
+  city: string;
+  country: string;
+  timezone: string;
+  primaryGoalLabel: string;
+  weeklyTargetDays: number;
+  scheduledNextWeekTargetDays: number | null;
+  hideExactLocation: boolean;
+  hideBodyMeasurements: boolean;
+  profileVisibility: "PUBLIC" | "SQUADS_ONLY" | "PRIVATE";
+  connectedProviders: Record<"STRAVA" | "LYFTA" | "HEVY", boolean>;
+}
 
-const CURRENT_USER_ID = "usr_aarav";
+export interface ComputedSummaryData {
+  todayXp: number;
+  weeklyXp: number;
+  monthlyXp: number;
+  lifetimeXp: number;
+  activeDaysThisWeek: number;
+  targetStreakWeeks?: number;
+  weekDaysCompleted: boolean[];
+  weeklyBonusXp: number;
+  totalDurationMinutesThisWeek: number;
+  activitiesThisWeekCount: number;
+  improvement30dPct: number;
+  levelInfo: ReturnType<typeof computeLevelProgress>;
+  athleteRank?: ResolvedAthleteRank;
+}
 
-const INITIAL_ACTIVITIES: PreviewActivity[] = [
-  {
-    id: "act_101",
-    userId: CURRENT_USER_ID,
-    userName: "Aarav Sharma",
-    username: "aarav_moves",
-    userAvatarInitials: "AS",
-    category: "GYM_WEIGHT_TRAINING",
-    title: "Upper Body Push & Core",
-    description: "Focused controlled reps. Hit a clean 82.5 kg bench set!",
-    localDate: "2026-12-14",
-    startTimeLabel: "07:15 AM",
-    durationSeconds: 3120,
-    hasVerifiedPersonalBest: true,
-    verificationStatus: "API_VERIFIED",
-    sourceLabel: "Lyfta API",
-    awardedXp: 45,
-    exercises: [
-      {
-        exerciseCode: "bench_press",
-        exerciseName: "Barbell Bench Press",
-        sets: [
-          { isWarmup: true, reps: 10, weightKg: 40 },
-          { isWarmup: false, reps: 8, weightKg: 75 },
-          { isWarmup: false, reps: 6, weightKg: 80 },
-          { isWarmup: false, reps: 5, weightKg: 82.5 },
-          { isWarmup: false, reps: 6, weightKg: 77.5 }
-        ]
-      },
-      {
-        exerciseCode: "ohp",
-        exerciseName: "Overhead Dumbbell Press",
-        sets: [
-          { isWarmup: false, reps: 10, weightKg: 22.5 },
-          { isWarmup: false, reps: 10, weightKg: 22.5 },
-          { isWarmup: false, reps: 9, weightKg: 22.5 }
-        ]
-      },
-      {
-        exerciseCode: "cable_fly",
-        exerciseName: "Incline Cable Fly",
-        sets: [
-          { isWarmup: false, reps: 12, weightKg: 15 },
-          { isWarmup: false, reps: 12, weightKg: 15 },
-          { isWarmup: false, reps: 12, weightKg: 15 }
-        ]
-      }
-    ],
-    reactions: {
-      LIKE: ["usr_priya"],
-      FIRE: ["usr_rohan", "usr_priya"],
-      STRONG: ["usr_sneha"],
-      CLAP: [],
-      CONSISTENT: ["usr_priya"]
-    },
-    comments: [
-      {
-        id: "cmt_1",
-        authorName: "Priya Kapoor",
-        authorUsername: "priya_flows",
-        body: "Solid Monday start! 4/5 target within reach already.",
-        createdAtLabel: "2h ago"
-      }
-    ]
-  },
-  {
-    id: "act_102",
-    userId: CURRENT_USER_ID,
-    userName: "Aarav Sharma",
-    username: "aarav_moves",
-    userAvatarInitials: "AS",
-    category: "RUNNING",
-    title: "Cubbon Park Tempo 5.4K",
-    description: "Easy conversational first 3 km, picked up pace on final loop.",
-    localDate: "2026-12-13",
-    startTimeLabel: "06:40 AM",
-    durationSeconds: 1890,
-    distanceMeters: 5400,
-    verificationStatus: "API_VERIFIED",
-    sourceLabel: "Strava OAuth",
-    awardedXp: 42,
-    reactions: {
-      LIKE: ["usr_rohan"],
-      FIRE: ["usr_priya"],
-      STRONG: [],
-      CLAP: ["usr_karan"],
-      CONSISTENT: ["usr_sneha"]
-    },
-    comments: []
-  },
-  {
-    id: "act_103",
-    userId: "usr_priya",
-    userName: "Priya Kapoor",
-    username: "priya_flows",
-    userAvatarInitials: "PK",
-    category: "YOGA_MOBILITY",
-    title: "Morning Vinyasa & Hip Mobility",
-    description: "35 minutes deep mobility flow — hit 4/4 weekly goal!",
-    localDate: "2026-12-14",
-    startTimeLabel: "06:30 AM",
-    durationSeconds: 2100,
-    verificationStatus: "MANUAL_ATTESTED",
-    sourceLabel: "Manual Log",
-    awardedXp: 20,
-    reactions: {
-      LIKE: [CURRENT_USER_ID],
-      FIRE: [],
-      STRONG: [],
-      CLAP: ["usr_rohan"],
-      CONSISTENT: [CURRENT_USER_ID, "usr_sneha"]
-    },
-    comments: []
-  },
-  {
-    id: "act_104",
-    userId: CURRENT_USER_ID,
-    userName: "Aarav Sharma",
-    username: "aarav_moves",
-    userAvatarInitials: "AS",
-    category: "WALKING",
-    title: "Evening Brisk Recovery Walk",
-    description: "Post-work sunset walk with podcast.",
-    localDate: "2026-12-12",
-    startTimeLabel: "06:15 PM",
-    durationSeconds: 2700,
-    distanceMeters: 4200,
-    verificationStatus: "SCREENSHOT_CONFIRMED",
-    sourceLabel: "Screenshot OCR",
-    awardedXp: 20,
-    reactions: {
-      LIKE: ["usr_sneha"],
-      FIRE: [],
-      STRONG: [],
-      CLAP: [],
-      CONSISTENT: ["usr_priya"]
-    },
-    comments: []
-  },
-  {
-    id: "act_105",
-    userId: "usr_rohan",
-    userName: "Rohan Mehta",
-    username: "rohan_runs",
-    userAvatarInitials: "RM",
-    category: "CYCLING",
-    title: "Nandi Foothills Endurance Ride",
-    description: "Early morning peloton loop with steady cadence.",
-    localDate: "2026-12-14",
-    startTimeLabel: "05:50 AM",
-    durationSeconds: 4200,
-    distanceMeters: 24500,
-    verificationStatus: "API_VERIFIED",
-    sourceLabel: "Strava OAuth",
-    awardedXp: 52,
-    reactions: {
-      LIKE: [CURRENT_USER_ID],
-      FIRE: [CURRENT_USER_ID, "usr_priya"],
-      STRONG: ["usr_karan"],
-      CLAP: [],
-      CONSISTENT: []
-    },
-    comments: []
-  },
-  {
-    id: "act_106",
-    userId: CURRENT_USER_ID,
-    userName: "Aarav Sharma",
-    username: "aarav_moves",
-    userAvatarInitials: "AS",
-    category: "SPORTS",
-    title: "Doubles Badminton Session",
-    description: "3 fast games at local court.",
-    localDate: "2026-12-10",
-    startTimeLabel: "08:00 PM",
-    durationSeconds: 3000,
-    verificationStatus: "MANUAL_ATTESTED",
-    sourceLabel: "Manual Log",
-    awardedXp: 25,
-    reactions: {
-      LIKE: ["usr_karan"],
-      FIRE: ["usr_rohan"],
-      STRONG: [],
-      CLAP: [],
-      CONSISTENT: []
-    },
-    comments: []
-  }
-];
+interface BootstrapResponse {
+  user: UserProfileData;
+  scoringRules: ScoringRulesConfig;
+  ruleVersion: number;
+  platformBanner: string;
+  maintenanceMode: boolean;
+  computedSummary: ComputedSummaryData;
+  badges?: EvaluatedBadge[];
+  squads: PreviewSquad[];
+  activities: PreviewActivity[];
+  challenges: PreviewChallenge[];
+  notifications: PreviewNotification[];
+  measurements: PreviewMeasurement[];
+}
 
-const INITIAL_SQUADS: PreviewSquad[] = [
-  {
-    id: "sq_morning_movers",
-    name: "Morning Movers",
-    description: "8 college & work friends staying consistent every week — gym, runs, walks, or yoga!",
-    privacy: "INVITE_ONLY",
-    inviteToken: "fitduel-movers-9x4k",
-    maxMembers: 15,
-    members: [
-      {
-        userId: "usr_priya",
-        name: "Priya Kapoor",
-        username: "priya_flows",
-        avatarInitials: "PK",
-        role: "ADMIN",
-        weeklyTargetDays: 4,
-        activeDaysThisWeek: 4,
-        targetStreakWeeks: 6,
-        weeklyXp: 115,
-        monthlyXp: 460,
-        allTimeXp: 1620,
-        improvement30dPct: 22.5,
-        calibratingWorkoutsCount: 18,
-        rankDelta: 1,
-        weekDaysCompleted: [true, true, false, true, true, false, false],
-        categoryMetrics: { YOGA_MOBILITY: 145, WALKING: 14.2, HOME_WORKOUT: 55 }
-      },
-      {
-        userId: "usr_rohan",
-        name: "Rohan Mehta",
-        username: "rohan_runs",
-        avatarInitials: "RM",
-        role: "MEMBER",
-        weeklyTargetDays: 5,
-        activeDaysThisWeek: 5,
-        targetStreakWeeks: 4,
-        weeklyXp: 238,
-        monthlyXp: 890,
-        allTimeXp: 2740,
-        improvement30dPct: 11.2,
-        calibratingWorkoutsCount: 26,
-        rankDelta: 0,
-        weekDaysCompleted: [true, true, true, false, true, true, false],
-        categoryMetrics: { RUNNING: 21.5, CYCLING: 48.0, GYM_WEIGHT_TRAINING: 14 }
-      },
-      {
-        userId: CURRENT_USER_ID,
-        name: "Aarav Sharma",
-        username: "aarav_moves",
-        avatarInitials: "AS",
-        role: "OWNER",
-        weeklyTargetDays: 5,
-        activeDaysThisWeek: 4,
-        targetStreakWeeks: 5,
-        weeklyXp: 152,
-        monthlyXp: 640,
-        allTimeXp: 1840,
-        improvement30dPct: 18.4,
-        calibratingWorkoutsCount: 21,
-        rankDelta: 2,
-        weekDaysCompleted: [true, false, true, true, true, false, false],
-        categoryMetrics: {
-          GYM_WEIGHT_TRAINING: 20,
-          RUNNING: 11.4,
-          WALKING: 8.6,
-          SPORTS: 50
-        }
-      },
-      {
-        userId: "usr_sneha",
-        name: "Sneha Deshmukh",
-        username: "sneha_steps",
-        avatarInitials: "SD",
-        role: "MEMBER",
-        weeklyTargetDays: 3,
-        activeDaysThisWeek: 2,
-        targetStreakWeeks: 3,
-        weeklyXp: 65,
-        monthlyXp: 280,
-        allTimeXp: 790,
-        improvement30dPct: 31.8,
-        calibratingWorkoutsCount: 11,
-        rankDelta: 1,
-        weekDaysCompleted: [true, false, false, true, false, false, false],
-        categoryMetrics: { WALKING: 12.8, HOME_WORKOUT: 45, YOGA_MOBILITY: 30 }
-      },
-      {
-        userId: "usr_karan",
-        name: "Karan Verma",
-        username: "karan_lifts",
-        avatarInitials: "KV",
-        role: "MEMBER",
-        weeklyTargetDays: 4,
-        activeDaysThisWeek: 2,
-        targetStreakWeeks: 1,
-        weeklyXp: 82,
-        monthlyXp: 350,
-        allTimeXp: 1120,
-        improvement30dPct: null, // Still calibrating baseline (<6 workouts in baseline window)
-        calibratingWorkoutsCount: 4,
-        rankDelta: -1,
-        weekDaysCompleted: [false, true, false, false, true, false, false],
-        categoryMetrics: { GYM_WEIGHT_TRAINING: 18, HIIT: 25 }
-      }
-    ]
-  },
-  {
-    id: "sq_blr_hybrid",
-    name: "Indiranagar Hybrid Club",
-    description: "Weekend runners + weekday lifters building balanced stamina and strength.",
-    privacy: "PUBLIC_COMMUNITY",
-    inviteToken: "fitduel-hybrid-7p2m",
-    maxMembers: 15,
-    members: [
-      {
-        userId: CURRENT_USER_ID,
-        name: "Aarav Sharma",
-        username: "aarav_moves",
-        avatarInitials: "AS",
-        role: "MEMBER",
-        weeklyTargetDays: 5,
-        activeDaysThisWeek: 4,
-        targetStreakWeeks: 5,
-        weeklyXp: 152,
-        monthlyXp: 640,
-        allTimeXp: 1840,
-        improvement30dPct: 18.4,
-        calibratingWorkoutsCount: 21,
-        rankDelta: 1,
-        weekDaysCompleted: [true, false, true, true, true, false, false],
-        categoryMetrics: { GYM_WEIGHT_TRAINING: 20, RUNNING: 11.4, WALKING: 8.6 }
-      },
-      {
-        userId: "usr_meera",
-        name: "Meera Nair",
-        username: "meera_swims",
-        avatarInitials: "MN",
-        role: "OWNER",
-        weeklyTargetDays: 4,
-        activeDaysThisWeek: 4,
-        targetStreakWeeks: 8,
-        weeklyXp: 190,
-        monthlyXp: 760,
-        allTimeXp: 3100,
-        improvement30dPct: 14.6,
-        calibratingWorkoutsCount: 32,
-        rankDelta: 0,
-        weekDaysCompleted: [true, true, false, true, false, true, false],
-        categoryMetrics: { SWIMMING: 2500, RUNNING: 15.0, YOGA_MOBILITY: 60 }
-      }
-    ]
-  }
-];
-
-const INITIAL_CHALLENGES: PreviewChallenge[] = [
-  {
-    id: "chal_1",
-    squadId: "sq_morning_movers",
-    title: "December 4-Week Consistency Pact",
-    challengeType: "WEEKLY_CONSISTENCY",
-    description: "Hit 100% of your personal weekly active-day target every week this month.",
-    dateRangeLabel: "Dec 1 – Dec 28",
-    targetLabel: "4/4 Target Weeks",
-    progressPct: 80,
-    userProgressLabel: "4 / 5 days this week",
-    participantsCount: 5,
-    rewardXp: 50,
-    joined: true
-  },
-  {
-    id: "chal_2",
-    squadId: "sq_morning_movers",
-    title: "Squad 100 km Run & Walk Relay",
-    challengeType: "WALKING_DISTANCE",
-    description: "Combine running and walking kilometres across the squad before Sunday midnight.",
-    dateRangeLabel: "Dec 14 – Dec 20",
-    targetLabel: "100 km Squad Total",
-    progressPct: 68,
-    userProgressLabel: "20.0 km contributed",
-    participantsCount: 4,
-    rewardXp: 35,
-    joined: true
-  },
-  {
-    id: "chal_3",
-    squadId: "sq_morning_movers",
-    title: "3x Weekly Strength Builder",
-    challengeType: "GYM_CONSISTENCY",
-    description: "Complete 3 qualifying gym or home strength sessions in a single week.",
-    dateRangeLabel: "Dec 14 – Dec 20",
-    targetLabel: "3 Qualifying Sessions",
-    progressPct: 33,
-    userProgressLabel: "1 / 3 sessions",
-    participantsCount: 3,
-    rewardXp: 30,
-    joined: false
-  }
-];
-
-const INITIAL_NOTIFICATIONS: PreviewNotification[] = [
-  {
-    id: "notif_1",
-    title: "Priya Kapoor completed 4/4 Weekly Target!",
-    body: "Priya unlocked 100% consistency in Morning Movers with a 35-min Yoga session.",
-    timeLabel: "35m ago",
-    actionHref: "/leaderboards",
-    read: false
-  },
-  {
-    id: "notif_2",
-    title: "Personal Best Verified (+5 XP)",
-    body: "Barbell Bench Press 82.5 kg × 5 reps beat your 30-day Epley 1RM baseline.",
-    timeLabel: "2h ago",
-    actionHref: "/",
-    read: false
-  },
-  {
-    id: "notif_3",
-    title: "1 Active Day Away From Weekly Goal",
-    body: "You are at 4/5 active days this week. A walk, yoga flow, or gym session completes 100%!",
-    timeLabel: "Yesterday",
-    actionHref: "/add-activity",
-    read: true
-  }
-];
-
-const INITIAL_MEASUREMENTS: PreviewMeasurement[] = [
-  { id: "m_1", recordedDate: "2026-11-15", weightKg: 76.4, waistCm: 84.5, notes: "Baseline check-in" },
-  { id: "m_2", recordedDate: "2026-11-29", weightKg: 75.8, waistCm: 83.8, notes: "Consistent 4d/wk" },
-  { id: "m_3", recordedDate: "2026-12-14", weightKg: 75.1, waistCm: 82.9, notes: "Energy levels great" }
-];
-
-interface NewWorkoutPayload {
+export interface NewWorkoutPayload {
   category: ActivityCategory;
   title: string;
   description: string;
@@ -551,435 +182,488 @@ interface NewWorkoutPayload {
   sourceLabel: PreviewActivity["sourceLabel"];
 }
 
-interface PreviewStoreValue {
+let clientUidCounter = 3000;
+export function createUniqueId(prefix: string): string {
+  clientUidCounter += 1;
+  return `${prefix}_${Date.now()}_${clientUidCounter}`;
+}
+
+const PUBLIC_PATHS = new Set([
+  "/welcome",
+  "/login",
+  "/register",
+  "/signup",
+  "/auth",
+  "/forgot-password"
+]);
+
+const EMPTY_SQUAD: PreviewSquad = {
+  id: "sq_empty",
+  name: "My Squad",
+  description: "Create or join a friend squad to compete on weekly consistency.",
+  privacy: "INVITE_ONLY",
+  inviteToken: "fitduel-invite",
+  maxMembers: 15,
+  members: []
+};
+
+const EMPTY_USER: UserProfileData = {
+  id: "",
+  email: "",
+  username: "athlete",
+  onboardingCompleted: true,
+  fullName: "FitDuel Athlete",
+  avatarInitials: "FD",
+  bio: "",
+  city: "Bengaluru",
+  country: "India",
+  timezone: "Asia/Kolkata",
+  primaryGoalLabel: "Build Consistency & Strength",
+  weeklyTargetDays: 5,
+  scheduledNextWeekTargetDays: null,
+  hideExactLocation: true,
+  hideBodyMeasurements: true,
+  profileVisibility: "SQUADS_ONLY",
+  connectedProviders: { STRAVA: false, LYFTA: false, HEVY: false }
+};
+
+const EMPTY_SUMMARY: ComputedSummaryData = {
+  todayXp: 0,
+  weeklyXp: 0,
+  monthlyXp: 0,
+  lifetimeXp: 0,
+  activeDaysThisWeek: 0,
+  weekDaysCompleted: [false, false, false, false, false, false, false],
+  weeklyBonusXp: 0,
+  totalDurationMinutesThisWeek: 0,
+  activitiesThisWeekCount: 0,
+  improvement30dPct: 0,
+  levelInfo: computeLevelProgress(0, DEFAULT_SCORING_RULES_V1)
+};
+
+interface AppStoreValue {
+  hydrated: boolean;
+  isLoading: boolean;
+  isAuthenticated: boolean;
+  apiError: string | null;
   currentUserId: string;
-  userProfile: {
-    fullName: string;
-    username: string;
-    avatarInitials: string;
-    bio: string;
-    city: string;
-    country: string;
-    timezone: string;
-    primaryGoalLabel: string;
-    weeklyTargetDays: number;
-    scheduledNextWeekTargetDays: number | null;
-    hideExactLocation: boolean;
-    hideBodyMeasurements: boolean;
-    profileVisibility: "PUBLIC" | "SQUADS_ONLY" | "PRIVATE";
-    connectedProviders: Record<"STRAVA" | "LYFTA" | "HEVY", boolean>;
-  };
-  screenState: ScreenSimulateState;
-  setScreenState: (s: ScreenSimulateState) => void;
+  userProfile: UserProfileData;
+  scoringRules: ScoringRulesConfig;
+  ruleVersion: number;
+  platformBanner: string;
+  maintenanceMode: boolean;
   squads: PreviewSquad[];
   activeSquad: PreviewSquad;
   setActiveSquadId: (id: string) => void;
-  createSquad: (input: { name: string; description: string; privacy: PreviewSquad["privacy"] }) => void;
   activities: PreviewActivity[];
-  logActivity: (payload: NewWorkoutPayload) => { awardedXp: number; dailyCapApplied: boolean };
-  deleteActivity: (activityId: string) => void;
-  toggleReaction: (activityId: string, reaction: ReactionType) => void;
-  addComment: (activityId: string, body: string) => void;
   challenges: PreviewChallenge[];
-  toggleChallengeJoin: (challengeId: string) => void;
+  notifications: PreviewNotification[];
+  measurements: PreviewMeasurement[];
+  computedSummary: ComputedSummaryData;
+  athleteRank: ResolvedAthleteRank;
+  badges: EvaluatedBadge[];
+  refreshData: () => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  demoLogin: () => Promise<void>;
+  register: (input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) => Promise<void>;
+  logout: () => Promise<void>;
+  forgotPassword: (email: string) => Promise<string>;
+  updateUserProfile: (patch: {
+    fullName?: string;
+    bio?: string;
+    city?: string;
+    primaryGoalLabel?: string;
+    weeklyTargetDays?: number;
+    hideExactLocation?: boolean;
+    hideBodyMeasurements?: boolean;
+    completeOnboarding?: boolean;
+  }) => Promise<void>;
+  logActivity: (payload: NewWorkoutPayload) => Promise<{
+    awardedXp: number;
+    dailyCapApplied: boolean;
+    flaggedForReview: boolean;
+  }>;
+  deleteActivity: (activityId: string) => Promise<void>;
+  toggleReaction: (activityId: string, reaction: ReactionType) => Promise<void>;
+  addComment: (activityId: string, body: string) => Promise<void>;
+  createSquad: (input: {
+    name: string;
+    description: string;
+    privacy: PreviewSquad["privacy"];
+  }) => Promise<void>;
+  joinSquadByToken: (token: string) => Promise<PreviewSquad | null>;
+  toggleChallengeJoin: (challengeId: string) => Promise<void>;
   createChallenge: (input: {
     title: string;
     challengeType: string;
     description: string;
     targetLabel: string;
     rewardXp: number;
-  }) => void;
-  notifications: PreviewNotification[];
-  markAllNotificationsRead: () => void;
-  measurements: PreviewMeasurement[];
-  addMeasurement: (weightKg: number, waistCm?: number, notes?: string) => void;
+  }) => Promise<void>;
+  markAllNotificationsRead: () => Promise<void>;
+  addMeasurement: (weightKg: number, waistCm?: number, notes?: string) => Promise<void>;
   updatePrivacyAndIntegrations: (patch: {
     hideExactLocation?: boolean;
     hideBodyMeasurements?: boolean;
     profileVisibility?: "PUBLIC" | "SQUADS_ONLY" | "PRIVATE";
     scheduleWeeklyTarget?: number;
     toggleProvider?: "STRAVA" | "LYFTA" | "HEVY";
-  }) => void;
-  computedSummary: {
-    todayXp: number;
-    weeklyXp: number;
-    monthlyXp: number;
-    lifetimeXp: number;
-    activeDaysThisWeek: number;
-    weeklyBonusXp: number;
-    totalDurationMinutesThisWeek: number;
-    activitiesThisWeekCount: number;
-    improvement30dPct: number;
-    levelInfo: ReturnType<typeof computeLevelProgress>;
-  };
+  }) => Promise<void>;
+  exportUserData: () => Promise<unknown>;
 }
 
-const PreviewStoreContext = createContext<PreviewStoreValue | null>(null);
+const AppStoreContext = createContext<AppStoreValue | null>(null);
 
 export function PreviewStoreProvider({ children }: { children: React.ReactNode }) {
-  const [screenState, setScreenState] = useState<ScreenSimulateState>("ready");
-  const [activities, setActivities] = useState<PreviewActivity[]>(INITIAL_ACTIVITIES);
-  const [squads, setSquads] = useState<PreviewSquad[]>(INITIAL_SQUADS);
-  const [activeSquadId, setActiveSquadId] = useState<string>(INITIAL_SQUADS[0]!.id);
-  const [challenges, setChallenges] = useState<PreviewChallenge[]>(INITIAL_CHALLENGES);
-  const [notifications, setNotifications] = useState<PreviewNotification[]>(INITIAL_NOTIFICATIONS);
-  const [measurements, setMeasurements] = useState<PreviewMeasurement[]>(INITIAL_MEASUREMENTS);
+  const router = useRouter();
+  const pathname = usePathname();
 
-  const [userProfile, setUserProfile] = useState<PreviewStoreValue["userProfile"]>({
-    fullName: "Aarav Sharma",
-    username: "aarav_moves",
-    avatarInitials: "AS",
-    bio: "Hybrid gym + park runs + weekend badminton. Showing up 5x/week.",
-    city: "Bengaluru",
-    country: "India",
-    timezone: "Asia/Kolkata",
-    primaryGoalLabel: "Build Consistency & Strength",
-    weeklyTargetDays: 5,
-    scheduledNextWeekTargetDays: null,
-    hideExactLocation: true,
-    hideBodyMeasurements: true,
-    profileVisibility: "SQUADS_ONLY",
-    connectedProviders: {
-      STRAVA: true,
-      LYFTA: true,
-      HEVY: false
-    }
-  });
+  const [hydrated, setHydrated] = useState(false);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
 
-  const myActivities = useMemo(
-    () => activities.filter((a) => a.userId === CURRENT_USER_ID),
-    [activities]
-  );
+  const [userProfile, setUserProfile] = useState<UserProfileData>(EMPTY_USER);
+  const [scoringRules, setScoringRules] = useState<ScoringRulesConfig>(DEFAULT_SCORING_RULES_V1);
+  const [ruleVersion, setRuleVersion] = useState(1);
+  const [platformBanner, setPlatformBanner] = useState("");
+  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [squads, setSquads] = useState<PreviewSquad[]>([]);
+  const [activeSquadId, setActiveSquadId] = useState<string>("");
+  const [activities, setActivities] = useState<PreviewActivity[]>([]);
+  const [challenges, setChallenges] = useState<PreviewChallenge[]>([]);
+  const [notifications, setNotifications] = useState<PreviewNotification[]>([]);
+  const [measurements, setMeasurements] = useState<PreviewMeasurement[]>([]);
+  const [computedSummary, setComputedSummary] = useState<ComputedSummaryData>(EMPTY_SUMMARY);
+  const [serverBadges, setServerBadges] = useState<EvaluatedBadge[] | null>(null);
 
-  const computedSummary = useMemo(() => {
-    const byDate = new Map<string, PreviewActivity[]>();
-    for (const act of myActivities) {
-      const list = byDate.get(act.localDate) ?? [];
-      list.push(act);
-      byDate.set(act.localDate, list);
-    }
-
-    let todayXp = 0;
-    let workoutWeeklyXp = 0;
-    let activeDaysCount = 0;
-
-    for (const [date, items] of byDate.entries()) {
-      const evaluated = evaluateDailyActivityBucket(items, DEFAULT_SCORING_RULES_V1);
-      if (date === "2026-12-14") {
-        todayXp = evaluated.awardedDailyXp;
-      }
-      workoutWeeklyXp += evaluated.awardedDailyXp;
-      if (evaluated.isQualifyingActiveDay) {
-        activeDaysCount++;
-      }
-    }
-
-    // Clamp preview active days to 7 for weekly view
-    const activeDaysThisWeek = Math.min(activeDaysCount, 7);
-    const weeklyBonusXp = evaluateWeeklyConsistencyBonus(activeDaysThisWeek, DEFAULT_SCORING_RULES_V1);
-    const weeklyXp = workoutWeeklyXp + weeklyBonusXp;
-    const baseHistoricalXp = 1688;
-    const lifetimeXp = baseHistoricalXp + weeklyXp;
-    const monthlyXp = 488 + weeklyXp;
-    const totalDurationMinutesThisWeek = Math.round(
-      myActivities.reduce((s, a) => s + a.durationSeconds, 0) / 60
+  const applyBootstrap = useCallback((data: BootstrapResponse) => {
+    setUserProfile(data.user);
+    setScoringRules(data.scoringRules);
+    setRuleVersion(data.ruleVersion);
+    setPlatformBanner(data.platformBanner);
+    setMaintenanceMode(data.maintenanceMode);
+    setSquads(data.squads);
+    setActiveSquadId((prev) =>
+      data.squads.some((s) => s.id === prev) ? prev : (data.squads[0]?.id ?? "")
     );
+    setActivities(data.activities);
+    setChallenges(data.challenges);
+    setNotifications(data.notifications);
+    setMeasurements(data.measurements);
+    setComputedSummary(data.computedSummary);
+    setServerBadges(data.badges ?? null);
+    setIsAuthenticated(true);
+    setApiError(null);
+  }, []);
 
-    return {
-      todayXp,
-      weeklyXp,
-      monthlyXp,
-      lifetimeXp,
-      activeDaysThisWeek,
-      weeklyBonusXp,
-      totalDurationMinutesThisWeek,
-      activitiesThisWeekCount: myActivities.length,
-      improvement30dPct: Number((14.4 + activeDaysThisWeek * 1.0).toFixed(1)),
-      levelInfo: computeLevelProgress(lifetimeXp, DEFAULT_SCORING_RULES_V1)
-    };
-  }, [myActivities]);
+  const refreshData = useCallback(async () => {
+    try {
+      const data = await apiFetch<BootstrapResponse>("/bootstrap", { method: "GET" });
+      applyBootstrap(data);
+    } catch {
+      setIsAuthenticated(false);
+    } finally {
+      setIsLoading(false);
+      setHydrated(true);
+    }
+  }, [applyBootstrap]);
 
-  // Synchronize current user's live stats into squad member rows so leaderboards reflect logged workouts immediately
-  const liveSquads = useMemo(() => {
-    return squads.map((sq) => ({
-      ...sq,
-      members: sq.members.map((m) => {
-        if (m.userId !== CURRENT_USER_ID) return m;
-        const updatedDays = [...m.weekDaysCompleted];
-        if (computedSummary.activeDaysThisWeek >= 5) {
-          updatedDays[1] = true; // mark additional active day
-        }
-        return {
-          ...m,
-          weeklyTargetDays: userProfile.weeklyTargetDays,
-          activeDaysThisWeek: computedSummary.activeDaysThisWeek,
-          weeklyXp: computedSummary.weeklyXp,
-          monthlyXp: computedSummary.monthlyXp,
-          allTimeXp: computedSummary.lifetimeXp,
-          improvement30dPct: computedSummary.improvement30dPct,
-          weekDaysCompleted: updatedDays
-        };
-      })
-    }));
-  }, [squads, computedSummary, userProfile.weeklyTargetDays]);
+  useEffect(() => {
+    void refreshData();
+  }, [refreshData]);
+
+  // Redirect unauthenticated users away from protected sub-routes (note: `/` renders public landing when logged out)
+  useEffect(() => {
+    if (!hydrated || isLoading) return;
+    const isPublic = pathname === "/" || PUBLIC_PATHS.has(pathname);
+    if (!isAuthenticated && !isPublic) {
+      const nextParam = encodeURIComponent(
+        `${pathname}${typeof window !== "undefined" ? window.location.search : ""}`
+      );
+      router.replace(`/login?next=${nextParam}`);
+    }
+  }, [hydrated, isLoading, isAuthenticated, pathname, router]);
 
   const activeSquad = useMemo(
-    () => liveSquads.find((s) => s.id === activeSquadId) ?? liveSquads[0]!,
-    [liveSquads, activeSquadId]
+    () => squads.find((s) => s.id === activeSquadId) ?? squads[0] ?? EMPTY_SQUAD,
+    [squads, activeSquadId]
   );
 
-  function logActivity(payload: NewWorkoutPayload) {
-    const existingSameDay = myActivities.filter((a) => a.localDate === payload.localDate);
-    const beforeEval = evaluateDailyActivityBucket(existingSameDay, DEFAULT_SCORING_RULES_V1);
-    const afterEval = evaluateDailyActivityBucket(
-      [...existingSameDay, payload],
-      DEFAULT_SCORING_RULES_V1
-    );
-    const incrementalXp = Math.max(afterEval.awardedDailyXp - beforeEval.awardedDailyXp, 0);
+  const athleteRank = useMemo(
+    () => computedSummary.athleteRank ?? resolveAthleteRank(computedSummary.levelInfo.level),
+    [computedSummary]
+  );
 
-    const created: PreviewActivity = {
-      id: `act_${Date.now()}`,
-      userId: CURRENT_USER_ID,
-      userName: userProfile.fullName,
-      username: userProfile.username,
-      userAvatarInitials: userProfile.avatarInitials,
-      category: payload.category,
-      title: payload.title,
-      description: payload.description,
-      localDate: payload.localDate,
-      startTimeLabel: payload.startTimeLabel,
-      durationSeconds: payload.durationSeconds,
-      distanceMeters: payload.distanceMeters,
-      lapsOrRounds: payload.lapsOrRounds,
-      hasVerifiedPersonalBest: payload.hasVerifiedPersonalBest,
-      exercises: payload.exercises,
-      verificationStatus: payload.verificationStatus,
-      sourceLabel: payload.sourceLabel,
-      awardedXp: incrementalXp,
-      reactions: { LIKE: [], FIRE: [], STRONG: [], CLAP: [], CONSISTENT: [] },
-      comments: []
-    };
+  const badges = useMemo(() => {
+    if (serverBadges && serverBadges.length > 0) {
+      return serverBadges;
+    }
+    const myActivities = activities.filter((a) => a.userId === userProfile.id);
+    return evaluateUserBadges({
+      level: computedSummary.levelInfo.level,
+      lifetimeXp: computedSummary.lifetimeXp,
+      activeDaysThisWeek: computedSummary.activeDaysThisWeek,
+      weeklyTargetDays: userProfile.weeklyTargetDays,
+      targetStreakWeeks: computedSummary.targetStreakWeeks ?? 0,
+      improvement30dPct: computedSummary.improvement30dPct,
+      calibratingWorkoutsCount: myActivities.length + 17,
+      totalLoggedWorkoutsCount: myActivities.length + 17,
+      squadBestConsistencyRank: 1,
+      squadsCount: squads.length,
+      joinedChallengesCount: challenges.filter((c) => c.joined).length,
+      socialInteractionsCount: 1,
+      connectedProvidersCount: Object.values(userProfile.connectedProviders).filter(Boolean).length,
+      activities: myActivities.map((a) => ({
+        category: a.category,
+        distanceMeters: a.distanceMeters,
+        durationSeconds: a.durationSeconds,
+        verificationStatus: a.verificationStatus,
+        hasVerifiedPersonalBest: a.hasVerifiedPersonalBest
+      }))
+    });
+  }, [
+    serverBadges,
+    activities,
+    userProfile,
+    computedSummary,
+    squads.length,
+    challenges
+  ]);
 
-    setActivities((prev) => [created, ...prev]);
-    setNotifications((prev) => [
-      {
-        id: `notif_${Date.now()}`,
-        title: `Workout Logged: ${payload.title} (+${incrementalXp} XP)`,
-        body: afterEval.dailyCapApplied
-          ? "Daily 100 XP cap reached! Activity saved to your consistency history."
-          : "Squad leaderboard and consistency progress updated.",
-        timeLabel: "Just now",
-        actionHref: "/",
-        read: false
-      },
-      ...prev
-    ]);
-
-    return { awardedXp: incrementalXp, dailyCapApplied: afterEval.dailyCapApplied };
+  async function login(email: string, password: string) {
+    await apiFetch("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password })
+    });
+    await refreshData();
   }
 
-  function deleteActivity(activityId: string) {
-    setActivities((prev) => prev.filter((a) => a.id !== activityId));
+  async function demoLogin() {
+    await apiFetch("/auth/demo-login", { method: "POST" });
+    await refreshData();
   }
 
-  function toggleReaction(activityId: string, reaction: ReactionType) {
-    setActivities((prev) =>
-      prev.map((act) => {
-        if (act.id !== activityId) return act;
-        const current = act.reactions[reaction] ?? [];
-        const exists = current.includes(CURRENT_USER_ID);
-        return {
-          ...act,
-          reactions: {
-            ...act.reactions,
-            [reaction]: exists
-              ? current.filter((id) => id !== CURRENT_USER_ID)
-              : [...current, CURRENT_USER_ID]
-          }
-        };
-      })
-    );
+  async function register(input: {
+    fullName: string;
+    username: string;
+    email: string;
+    password: string;
+  }) {
+    await apiFetch("/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    await refreshData();
   }
 
-  function addComment(activityId: string, body: string) {
-    const trimmed = body.trim();
-    if (!trimmed) return;
-    setActivities((prev) =>
-      prev.map((act) =>
-        act.id !== activityId
-          ? act
-          : {
-              ...act,
-              comments: [
-                ...act.comments,
-                {
-                  id: `cmt_${Date.now()}`,
-                  authorName: userProfile.fullName,
-                  authorUsername: userProfile.username,
-                  body: trimmed,
-                  createdAtLabel: "Just now"
-                }
-              ]
-            }
-      )
-    );
+  async function logout() {
+    try {
+      await apiFetch("/auth/logout", { method: "POST" });
+    } finally {
+      setIsAuthenticated(false);
+      setUserProfile(EMPTY_USER);
+      setActivities([]);
+      setSquads([]);
+      router.push("/login");
+    }
   }
 
-  function createSquad(input: {
+  async function forgotPassword(email: string): Promise<string> {
+    const res = await apiFetch<{ message: string }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email })
+    });
+    return res.message;
+  }
+
+  async function updateUserProfile(patch: {
+    fullName?: string;
+    bio?: string;
+    city?: string;
+    primaryGoalLabel?: string;
+    weeklyTargetDays?: number;
+    hideExactLocation?: boolean;
+    hideBodyMeasurements?: boolean;
+    completeOnboarding?: boolean;
+  }) {
+    await apiFetch("/users/me/onboarding", {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    });
+    await refreshData();
+  }
+
+  async function logActivity(payload: NewWorkoutPayload) {
+    const res = await apiFetch<{
+      awardedXp: number;
+      dailyCapApplied: boolean;
+      flaggedForReview: boolean;
+    }>("/activities", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    await refreshData();
+    return res;
+  }
+
+  async function deleteActivity(activityId: string) {
+    await apiFetch(`/activities/${activityId}`, { method: "DELETE" });
+    await refreshData();
+  }
+
+  async function toggleReaction(activityId: string, reaction: ReactionType) {
+    await apiFetch(`/activities/${activityId}/reactions`, {
+      method: "POST",
+      body: JSON.stringify({ reaction })
+    });
+    await refreshData();
+  }
+
+  async function addComment(activityId: string, body: string) {
+    await apiFetch(`/activities/${activityId}/comments`, {
+      method: "POST",
+      body: JSON.stringify({ body })
+    });
+    await refreshData();
+  }
+
+  async function createSquad(input: {
     name: string;
     description: string;
     privacy: PreviewSquad["privacy"];
   }) {
-    const slug = input.name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .slice(0, 16);
-    const newSquad: PreviewSquad = {
-      id: `sq_${Date.now()}`,
-      name: input.name.trim(),
-      description: input.description.trim() || "Accountability squad focused on weekly consistency.",
-      privacy: input.privacy,
-      inviteToken: `fitduel-${slug}-${Math.floor(100 + Math.random() * 900)}`,
-      maxMembers: 15,
-      members: [
-        {
-          userId: CURRENT_USER_ID,
-          name: userProfile.fullName,
-          username: userProfile.username,
-          avatarInitials: userProfile.avatarInitials,
-          role: "OWNER",
-          weeklyTargetDays: userProfile.weeklyTargetDays,
-          activeDaysThisWeek: computedSummary.activeDaysThisWeek,
-          targetStreakWeeks: 5,
-          weeklyXp: computedSummary.weeklyXp,
-          monthlyXp: computedSummary.monthlyXp,
-          allTimeXp: computedSummary.lifetimeXp,
-          improvement30dPct: computedSummary.improvement30dPct,
-          calibratingWorkoutsCount: 21,
-          rankDelta: 0,
-          weekDaysCompleted: [true, false, true, true, true, false, false],
-          categoryMetrics: { GYM_WEIGHT_TRAINING: 20, RUNNING: 11.4 }
-        }
-      ]
-    };
-    setSquads((prev) => [...prev, newSquad]);
-    setActiveSquadId(newSquad.id);
+    const res = await apiFetch<{ squad: PreviewSquad }>("/squads", {
+      method: "POST",
+      body: JSON.stringify(input)
+    });
+    await refreshData();
+    setActiveSquadId(res.squad.id);
   }
 
-  function toggleChallengeJoin(challengeId: string) {
-    setChallenges((prev) =>
-      prev.map((c) =>
-        c.id !== challengeId
-          ? c
-          : {
-              ...c,
-              joined: !c.joined,
-              participantsCount: c.joined ? c.participantsCount - 1 : c.participantsCount + 1
-            }
-      )
-    );
+  async function joinSquadByToken(token: string): Promise<PreviewSquad | null> {
+    try {
+      const res = await apiFetch<{ squad: PreviewSquad }>("/squads/join", {
+        method: "POST",
+        body: JSON.stringify({ inviteToken: token })
+      });
+      await refreshData();
+      setActiveSquadId(res.squad.id);
+      return res.squad;
+    } catch {
+      return null;
+    }
   }
 
-  function createChallenge(input: {
+  async function toggleChallengeJoin(challengeId: string) {
+    await apiFetch(`/challenges/${challengeId}/toggle`, { method: "POST" });
+    await refreshData();
+  }
+
+  async function createChallenge(input: {
     title: string;
     challengeType: string;
     description: string;
     targetLabel: string;
     rewardXp: number;
   }) {
-    const item: PreviewChallenge = {
-      id: `chal_${Date.now()}`,
-      squadId: activeSquad.id,
-      title: input.title,
-      challengeType: input.challengeType,
-      description: input.description,
-      dateRangeLabel: "Starts Today • 7 Days",
-      targetLabel: input.targetLabel,
-      progressPct: 0,
-      userProgressLabel: "Just started",
-      participantsCount: 1,
-      rewardXp: input.rewardXp,
-      joined: true
-    };
-    setChallenges((prev) => [item, ...prev]);
+    await apiFetch("/challenges", {
+      method: "POST",
+      body: JSON.stringify({
+        squadId: activeSquad.id,
+        ...input
+      })
+    });
+    await refreshData();
   }
 
-  function markAllNotificationsRead() {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  async function markAllNotificationsRead() {
+    await apiFetch("/notifications/read-all", { method: "POST" });
+    await refreshData();
   }
 
-  function addMeasurement(weightKg: number, waistCm?: number, notes?: string) {
-    setMeasurements((prev) => [
-      ...prev,
-      {
-        id: `m_${Date.now()}`,
-        recordedDate: new Date().toISOString().slice(0, 10),
-        weightKg,
-        waistCm,
-        notes
-      }
-    ]);
+  async function addMeasurement(weightKg: number, waistCm?: number, notes?: string) {
+    await apiFetch("/users/me/measurements", {
+      method: "POST",
+      body: JSON.stringify({ weightKg, waistCm, notes })
+    });
+    await refreshData();
   }
 
-  function updatePrivacyAndIntegrations(patch: {
+  async function updatePrivacyAndIntegrations(patch: {
     hideExactLocation?: boolean;
     hideBodyMeasurements?: boolean;
     profileVisibility?: "PUBLIC" | "SQUADS_ONLY" | "PRIVATE";
     scheduleWeeklyTarget?: number;
     toggleProvider?: "STRAVA" | "LYFTA" | "HEVY";
   }) {
-    setUserProfile((prev) => ({
-      ...prev,
-      hideExactLocation: patch.hideExactLocation ?? prev.hideExactLocation,
-      hideBodyMeasurements: patch.hideBodyMeasurements ?? prev.hideBodyMeasurements,
-      profileVisibility: patch.profileVisibility ?? prev.profileVisibility,
-      scheduledNextWeekTargetDays:
-        patch.scheduleWeeklyTarget !== undefined
-          ? patch.scheduleWeeklyTarget
-          : prev.scheduledNextWeekTargetDays,
-      connectedProviders: patch.toggleProvider
-        ? {
-            ...prev.connectedProviders,
-            [patch.toggleProvider]: !prev.connectedProviders[patch.toggleProvider]
-          }
-        : prev.connectedProviders
-    }));
+    await apiFetch("/users/me/preferences", {
+      method: "PATCH",
+      body: JSON.stringify(patch)
+    });
+    await refreshData();
+  }
+
+  async function exportUserData(): Promise<unknown> {
+    return apiFetch("/users/me/export", { method: "GET" });
   }
 
   return (
-    <PreviewStoreContext.Provider
+    <AppStoreContext.Provider
       value={{
-        currentUserId: CURRENT_USER_ID,
+        hydrated,
+        isLoading,
+        isAuthenticated,
+        apiError,
+        currentUserId: userProfile.id,
         userProfile,
-        screenState,
-        setScreenState,
-        squads: liveSquads,
+        scoringRules,
+        ruleVersion,
+        platformBanner,
+        maintenanceMode,
+        squads,
         activeSquad,
         setActiveSquadId,
-        createSquad,
         activities,
+        challenges,
+        notifications,
+        measurements,
+        computedSummary,
+        athleteRank,
+        badges,
+        refreshData,
+        login,
+        demoLogin,
+        register,
+        logout,
+        forgotPassword,
+        updateUserProfile,
         logActivity,
         deleteActivity,
         toggleReaction,
         addComment,
-        challenges,
+        createSquad,
+        joinSquadByToken,
         toggleChallengeJoin,
         createChallenge,
-        notifications,
         markAllNotificationsRead,
-        measurements,
         addMeasurement,
         updatePrivacyAndIntegrations,
-        computedSummary
+        exportUserData
       }}
     >
       {children}
-    </PreviewStoreContext.Provider>
+    </AppStoreContext.Provider>
   );
 }
 
-export function usePreviewStore(): PreviewStoreValue {
-  const ctx = useContext(PreviewStoreContext);
+export function usePreviewStore(): AppStoreValue {
+  const ctx = useContext(AppStoreContext);
   if (!ctx) {
     throw new Error("usePreviewStore must be used inside PreviewStoreProvider");
   }

@@ -7,6 +7,66 @@ import { usePreviewStore } from "@/context/PreviewStoreContext";
 
 type ShareTemplate = "STICKER_1080" | "STORY_1920" | "PODIUM_1920";
 
+function drawFittedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  initialFontPx: number,
+  fontWeight: string | number = "bold",
+  minFontPx = 22
+): void {
+  let size = initialFontPx;
+  while (size > minFontPx) {
+    ctx.font = `${fontWeight} ${size}px system-ui, sans-serif`;
+    if (ctx.measureText(text).width <= maxWidth) {
+      break;
+    }
+    size -= 2;
+  }
+  ctx.font = `${fontWeight} ${size}px system-ui, sans-serif`;
+  ctx.fillText(text, x, y, maxWidth);
+}
+
+function drawWrappedText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  maxWidth: number,
+  lineHeight: number,
+  maxLines = 2
+): number {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let currentLine = "";
+
+  for (const word of words) {
+    const candidate = currentLine ? `${currentLine} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth || !currentLine) {
+      currentLine = candidate;
+    } else {
+      lines.push(currentLine);
+      currentLine = word;
+    }
+  }
+  if (currentLine) {
+    lines.push(currentLine);
+  }
+
+  const bounded = lines.slice(0, maxLines);
+  if (lines.length > maxLines && bounded.length > 0) {
+    bounded[bounded.length - 1] = `${bounded[bounded.length - 1]}…`;
+  }
+
+  bounded.forEach((line, idx) => {
+    ctx.fillText(line, x, y + idx * lineHeight, maxWidth);
+  });
+
+  return bounded.length;
+}
+
 export function ShareCardModal({
   isOpen,
   onClose,
@@ -16,12 +76,23 @@ export function ShareCardModal({
   onClose: () => void;
   headlineActivityTitle?: string;
 }) {
-  const { userProfile, activeSquad, computedSummary } = usePreviewStore();
+  const { userProfile, activeSquad, computedSummary, athleteRank } = usePreviewStore();
   const [template, setTemplate] = useState<ShareTemplate>("STORY_1920");
   const [showImprovement, setShowImprovement] = useState(true);
   const [hideLocation, setHideLocation] = useState(true);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   useEffect(() => {
     if (!isOpen || !canvasRef.current) return;
@@ -35,7 +106,8 @@ export function ShareCardModal({
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
     if (template === "STICKER_1080") {
-      // Transparent Background Stat Sticker (1080 x 1080)
+      // Card x=90..990 -> safe text x=150..930 (maxWidth = 780)
+      const safeWidth = 780;
       ctx.fillStyle = "rgba(9, 13, 22, 0.86)";
       ctx.beginPath();
       ctx.roundRect(90, 140, 900, 800, 56);
@@ -45,38 +117,73 @@ export function ShareCardModal({
       ctx.stroke();
 
       ctx.fillStyle = "#10B981";
-      ctx.font = "bold 36px system-ui, sans-serif";
-      ctx.fillText("FITDUEL • CONSISTENCY STICKER", 150, 240);
+      drawFittedText(
+        ctx,
+        `FITDUEL • ${athleteRank.current.title.toUpperCase()}`,
+        150,
+        240,
+        safeWidth,
+        36,
+        "bold"
+      );
 
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 76px system-ui, sans-serif";
-      ctx.fillText(
+      drawFittedText(
+        ctx,
         `${computedSummary.activeDaysThisWeek}/${userProfile.weeklyTargetDays} Active Days`,
         150,
-        365
+        365,
+        safeWidth,
+        76,
+        "bold"
       );
 
       ctx.fillStyle = "#FB923C";
-      ctx.font = "bold 64px system-ui, sans-serif";
-      ctx.fillText(`+${computedSummary.weeklyXp} Weekly XP`, 150, 480);
+      drawFittedText(
+        ctx,
+        `+${computedSummary.weeklyXp} Weekly XP`,
+        150,
+        480,
+        safeWidth,
+        64,
+        "bold"
+      );
 
       if (showImprovement) {
         ctx.fillStyle = "#A78BFA";
-        ctx.font = "bold 48px system-ui, sans-serif";
-        ctx.fillText(`+${computedSummary.improvement30dPct}% vs 30d Baseline`, 150, 575);
+        drawFittedText(
+          ctx,
+          `+${computedSummary.improvement30dPct}% vs 30d Baseline`,
+          150,
+          575,
+          safeWidth,
+          48,
+          "bold"
+        );
       }
 
       ctx.fillStyle = "#CBD5E1";
-      ctx.font = "500 38px system-ui, sans-serif";
-      ctx.fillText(
+      ctx.font = "500 36px system-ui, sans-serif";
+      drawWrappedText(
+        ctx,
         headlineActivityTitle ? `Latest: ${headlineActivityTitle}` : `Squad: ${activeSquad.name}`,
         150,
-        690
+        680,
+        safeWidth,
+        46,
+        2
       );
 
       ctx.fillStyle = "#94A3B8";
-      ctx.font = "500 30px system-ui, sans-serif";
-      ctx.fillText("Showing Up Beats Showing Off • fitduel.app", 150, 845);
+      drawFittedText(
+        ctx,
+        "Showing Up Beats Showing Off • fitduel.app",
+        150,
+        850,
+        safeWidth,
+        30,
+        500
+      );
       return;
     }
 
@@ -88,7 +195,8 @@ export function ShareCardModal({
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 1080, 1920);
 
-    // Safe-zone container (central 1080x1420 safe area)
+    // Safe-zone container: x=84..996 (width 912) -> safe text x=144..936 (maxWidth = 792)
+    const safeWidth = 792;
     ctx.fillStyle = "rgba(17, 24, 39, 0.9)";
     ctx.beginPath();
     ctx.roundRect(84, 260, 912, 1400, 48);
@@ -103,15 +211,27 @@ export function ShareCardModal({
 
     if (template === "STORY_1920") {
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 72px system-ui, sans-serif";
-      ctx.fillText(headlineActivityTitle ?? "Weekly Consistency Check", 144, 485);
+      ctx.font = "bold 62px system-ui, sans-serif";
+      const titleLines = drawWrappedText(
+        ctx,
+        headlineActivityTitle ?? "Weekly Consistency Check",
+        144,
+        465,
+        safeWidth,
+        72,
+        2
+      );
+      const handleY = titleLines > 1 ? 605 : 545;
 
       ctx.fillStyle = "#94A3B8";
-      ctx.font = "500 38px system-ui, sans-serif";
-      ctx.fillText(
-        `@${userProfile.username}${hideLocation ? "" : ` • ${userProfile.city}`}`,
+      drawFittedText(
+        ctx,
+        `@${userProfile.username} • ${athleteRank.current.title} (Lv ${computedSummary.levelInfo.level})${hideLocation ? "" : ` • ${userProfile.city}`}`,
         144,
-        555
+        handleY,
+        safeWidth,
+        36,
+        500
       );
 
       // Consistency Big Metric
@@ -123,40 +243,79 @@ export function ShareCardModal({
           100
         )}%`,
         144,
-        760
+        790
       );
       ctx.fillStyle = "#E2E8F0";
-      ctx.font = "600 44px system-ui, sans-serif";
-      ctx.fillText(
+      drawFittedText(
+        ctx,
         `${computedSummary.activeDaysThisWeek} of ${userProfile.weeklyTargetDays} Weekly Active Days`,
         144,
-        835
+        865,
+        safeWidth,
+        44,
+        600
       );
 
       ctx.fillStyle = "#FB923C";
-      ctx.font = "bold 64px system-ui, sans-serif";
-      ctx.fillText(`${computedSummary.weeklyXp} XP This Week`, 144, 1010);
+      drawFittedText(
+        ctx,
+        `${computedSummary.weeklyXp} XP This Week`,
+        144,
+        1030,
+        safeWidth,
+        64,
+        "bold"
+      );
 
       if (showImprovement) {
         ctx.fillStyle = "#A78BFA";
-        ctx.font = "bold 52px system-ui, sans-serif";
-        ctx.fillText(`+${computedSummary.improvement30dPct}% 30-Day Personal Growth`, 144, 1120);
+        drawFittedText(
+          ctx,
+          `+${computedSummary.improvement30dPct}% 30-Day Personal Growth`,
+          144,
+          1135,
+          safeWidth,
+          50,
+          "bold"
+        );
       }
 
       ctx.fillStyle = "#94A3B8";
-      ctx.font = "500 34px system-ui, sans-serif";
-      ctx.fillText("Body weight & GPS coordinates hidden for privacy.", 144, 1510);
+      drawFittedText(
+        ctx,
+        "Body weight & GPS coordinates hidden for privacy.",
+        144,
+        1505,
+        safeWidth,
+        32,
+        500
+      );
       ctx.fillStyle = "#10B981";
-      ctx.fillText("The Social Leaderboard Where Showing Up Beats Showing Off", 144, 1575);
+      drawFittedText(
+        ctx,
+        "The Social Leaderboard Where Showing Up Beats Showing Off",
+        144,
+        1570,
+        safeWidth,
+        27,
+        600,
+        20
+      );
     } else {
       // Weekly Squad Podium (1080 x 1920)
       ctx.fillStyle = "#FFFFFF";
-      ctx.font = "bold 68px system-ui, sans-serif";
-      ctx.fillText(`${activeSquad.name} Podium`, 144, 470);
+      drawFittedText(ctx, `${activeSquad.name} Podium`, 144, 470, safeWidth, 64, "bold");
 
       ctx.fillStyle = "#94A3B8";
-      ctx.font = "500 38px system-ui, sans-serif";
-      ctx.fillText("Consistency Leaderboard • Monday–Sunday", 144, 540);
+      drawFittedText(
+        ctx,
+        "Consistency Leaderboard • Monday–Sunday",
+        144,
+        540,
+        safeWidth,
+        38,
+        500
+      );
 
       const sorted = [...activeSquad.members]
         .sort((a, b) => {
@@ -175,21 +334,22 @@ export function ShareCardModal({
         ctx.fill();
 
         ctx.fillStyle = "#34D399";
-        ctx.font = "bold 54px system-ui, sans-serif";
-        ctx.fillText(`#${idx + 1}  ${m.name}`, 185, y - 10);
+        drawFittedText(ctx, `#${idx + 1}  ${m.name}`, 185, y - 10, 710, 52, "bold");
 
         ctx.fillStyle = "#E2E8F0";
-        ctx.font = "500 38px system-ui, sans-serif";
-        ctx.fillText(
+        drawFittedText(
+          ctx,
           `${m.activeDaysThisWeek}/${m.weeklyTargetDays} Active Days • ${pct}% Consistency • ${m.weeklyXp} XP`,
           185,
-          y + 52
+          y + 52,
+          710,
+          34,
+          500
         );
       });
 
       ctx.fillStyle = "#10B981";
-      ctx.font = "600 34px system-ui, sans-serif";
-      ctx.fillText("Every Workout Counts • fitduel.app", 144, 1565);
+      drawFittedText(ctx, "Every Workout Counts • fitduel.app", 144, 1565, safeWidth, 34, 600);
     }
   }, [
     isOpen,
@@ -197,6 +357,7 @@ export function ShareCardModal({
     showImprovement,
     hideLocation,
     computedSummary,
+    athleteRank,
     userProfile,
     activeSquad,
     headlineActivityTitle
@@ -231,11 +392,21 @@ export function ShareCardModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="share-card-studio-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
       <div className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-canvas-border bg-canvas-elevated p-5">
         <div className="flex items-center justify-between border-b border-canvas-border pb-3">
           <div>
-            <h3 className="text-lg font-bold text-white">Viral Share Card Studio</h3>
+            <h3 id="share-card-studio-title" className="text-lg font-bold text-white">
+              Viral Share Card Studio
+            </h3>
             <p className="text-xs text-slate-400">
               Generated 100% locally via HTML5 Canvas — zero private measurements exposed.
             </p>

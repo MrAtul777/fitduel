@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ACTIVITY_CATEGORY_META, DEFAULT_SCORING_RULES_V1 } from "@fitduel/shared";
+import { ACTIVITY_CATEGORY_META } from "@fitduel/shared";
 import {
   Award,
   Bell,
@@ -20,14 +20,19 @@ import {
 } from "lucide-react";
 import { ResponsiveAppShell } from "@/components/layout/ResponsiveAppShell";
 import {
+  AthleteRankBadge,
   Badge,
   Button,
   Card,
+  ConsistencyCaseBadge,
   ConsistencyRing,
   EmptyState,
-  ErrorState,
-  Skeleton
+  GameRankCrest,
+  ImprovementCaseBadge,
+  RankBadge,
+  VerificationCaseBadge
 } from "@/components/ui/primitives";
+import PublicLandingWebsitePage from "@/app/welcome/page";
 import { ActivityDetailModal } from "@/components/activities/ActivityDetailModal";
 import { ShareCardModal } from "@/components/share/ShareCardModal";
 import { type PreviewActivity, usePreviewStore } from "@/context/PreviewStoreContext";
@@ -37,6 +42,9 @@ const WEEKDAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 export default function HomeDashboardPage() {
   const router = useRouter();
   const {
+    hydrated,
+    isLoading,
+    isAuthenticated,
     currentUserId,
     userProfile,
     activeSquad,
@@ -44,8 +52,7 @@ export default function HomeDashboardPage() {
     notifications,
     markAllNotificationsRead,
     computedSummary,
-    screenState,
-    setScreenState,
+    scoringRules,
     logActivity
   } = usePreviewStore();
 
@@ -63,9 +70,24 @@ export default function HomeDashboardPage() {
     return () => clearInterval(id);
   }, [timerRunning]);
 
+  useEffect(() => {
+    if (!liveTimerOpen && !notifOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        if (liveTimerOpen) {
+          setTimerRunning(false);
+          setLiveTimerOpen(false);
+        } else if (notifOpen) {
+          setNotifOpen(false);
+        }
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [liveTimerOpen, notifOpen]);
+
   const unreadCount = notifications.filter((n) => !n.read).length;
-  const myMemberRow = activeSquad.members.find((m) => m.userId === currentUserId);
-  const weekDays = myMemberRow?.weekDaysCompleted ?? [true, false, true, true, true, false, false];
+  const weekDays = computedSummary.weekDaysCompleted;
 
   const topThreeConsistency = [...activeSquad.members]
     .sort((a, b) => {
@@ -79,10 +101,10 @@ export default function HomeDashboardPage() {
   const selectedActivity: PreviewActivity | null =
     activities.find((a) => a.id === selectedActivityId) ?? null;
 
-  function handleCompleteQuickTimer() {
+  async function handleCompleteQuickTimer() {
     setTimerRunning(false);
     const effectiveSeconds = Math.max(elapsedSeconds, 1500);
-    logActivity({
+    await logActivity({
       category: "YOGA_MOBILITY",
       title: "Live Tracked Mobility & Recovery Session",
       description: "Completed via Dashboard Live Activity Timer.",
@@ -94,6 +116,10 @@ export default function HomeDashboardPage() {
     });
     setElapsedSeconds(0);
     setLiveTimerOpen(false);
+  }
+
+  if (hydrated && !isLoading && !isAuthenticated) {
+    return <PublicLandingWebsitePage />;
   }
 
   return (
@@ -108,12 +134,18 @@ export default function HomeDashboardPage() {
             <p className="truncate text-xs font-medium text-slate-400">
               Squad: <strong className="text-consistency-bright">{activeSquad.name}</strong>
             </p>
-            <h1 className="truncate text-lg font-bold tracking-tight text-white sm:text-2xl">
-              Hey, {userProfile.fullName.split(" ")[0]}{" "}
-              <span className="hidden font-medium text-slate-400 sm:inline">
-                (@{userProfile.username})
-              </span>
-            </h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="truncate text-lg font-bold tracking-tight text-white sm:text-2xl">
+                Hey, {userProfile.fullName.split(" ")[0]}{" "}
+                <span className="hidden font-medium text-slate-400 sm:inline">
+                  (@{userProfile.username})
+                </span>
+              </h1>
+              <AthleteRankBadge
+                level={computedSummary.levelInfo.level}
+                className="hidden xs:inline-flex sm:inline-flex"
+              />
+            </div>
           </div>
         </div>
 
@@ -148,15 +180,16 @@ export default function HomeDashboardPage() {
 
       {/* Notification Popover Drawer */}
       {notifOpen ? (
-        <Card className="mb-6 border-emerald-500/30">
+        <Card role="dialog" aria-label="Notifications" className="mb-6 border-emerald-500/30">
           <div className="flex items-center justify-between border-b border-white/[0.08] pb-2.5">
             <h2 className="text-sm font-bold text-white">Notifications ({notifications.length})</h2>
             <div className="flex items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={markAllNotificationsRead}>
+              <Button variant="ghost" size="sm" onClick={() => void markAllNotificationsRead()}>
                 Mark all read
               </Button>
               <button
                 type="button"
+                aria-label="Close notifications"
                 onClick={() => setNotifOpen(false)}
                 className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-white"
               >
@@ -187,40 +220,7 @@ export default function HomeDashboardPage() {
         </Card>
       ) : null}
 
-      {/* Screen UI States */}
-      {screenState === "skeleton" ? (
-        <div className="space-y-4">
-          <Skeleton className="h-10 w-full" />
-          <div className="grid gap-4 lg:grid-cols-12">
-            <Skeleton className="h-56 lg:col-span-7" />
-            <Skeleton className="h-56 lg:col-span-5" />
-          </div>
-          <Skeleton className="h-48 w-full" />
-        </div>
-      ) : null}
-
-      {screenState === "error" ? (
-        <ErrorState
-          title="Could not sync dashboard snapshot"
-          message="Temporary network failure fetching your weekly summary."
-          onRetry={() => setScreenState("ready")}
-        />
-      ) : null}
-
-      {screenState === "empty" ? (
-        <EmptyState
-          title="Welcome to Week 1 of your fitness journey!"
-          description="Log a walk, gym session, yoga flow, or home workout to start your personal consistency ring."
-          actionLabel="Log Your First Workout"
-          onAction={() => {
-            setScreenState("ready");
-            router.push("/add-activity");
-          }}
-        />
-      ) : null}
-
-      {screenState === "ready" ? (
-        <div className="space-y-5">
+      <div className="space-y-5">
           {/* H. Quick Actions — Hero full-width top CTA on mobile + 2x2 grid; 5-col single row on lg */}
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-5">
             <Button
@@ -264,23 +264,19 @@ export default function HomeDashboardPage() {
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone="consistency">
-                      {Math.min(
-                        Math.round(
-                          (computedSummary.activeDaysThisWeek / userProfile.weeklyTargetDays) * 100
-                        ),
-                        100
-                      )}
-                      % Weekly Goal
-                    </Badge>
+                    <ConsistencyCaseBadge
+                      activeDays={computedSummary.activeDaysThisWeek}
+                      targetDays={userProfile.weeklyTargetDays}
+                      streakWeeks={computedSummary.targetStreakWeeks ?? 5}
+                    />
                     {computedSummary.weeklyBonusXp > 0 ? (
                       <Badge tone="xp">+{computedSummary.weeklyBonusXp} XP Bonus</Badge>
                     ) : null}
                   </div>
                   <h2 className="mt-2 text-lg font-bold text-white">Weekly Consistency</h2>
                   <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-                    Rest days are built in. Complete {userProfile.weeklyTargetDays} active days (≥10
-                    XP/day) from Monday to Sunday for a 100% score.
+                    Rest days are built in. Complete {userProfile.weeklyTargetDays} active days (≥
+                    {scoringRules.minActiveDayXp} XP/day) from Monday to Sunday for a 100% score.
                   </p>
                 </div>
               </div>
@@ -349,18 +345,31 @@ export default function HomeDashboardPage() {
           <div className="grid items-stretch gap-4 lg:grid-cols-12">
             <Card className="flex h-full flex-col justify-between lg:col-span-7">
               <div>
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    XP &amp; Level Progression
-                  </h2>
-                  <Badge tone="xp">Level {computedSummary.levelInfo.level}</Badge>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <GameRankCrest level={computedSummary.levelInfo.level} size="sm" animated />
+                    <div>
+                      <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        XP &amp; Level Progression
+                      </h2>
+                      <div className="mt-0.5">
+                        <AthleteRankBadge level={computedSummary.levelInfo.level} fullTitle />
+                      </div>
+                    </div>
+                  </div>
+                  <Link
+                    href="/profile"
+                    className="inline-flex h-8 items-center rounded-lg border border-white/10 bg-canvas px-2.5 text-[11px] font-semibold text-slate-200 transition hover:border-amber-400/40 hover:text-white"
+                  >
+                    View Badges
+                  </Link>
                 </div>
 
                 <div className="mt-3 grid grid-cols-3 gap-3">
                   <div className="rounded-xl border border-white/[0.08] bg-canvas p-3">
                     <div className="text-[11px] text-slate-400">Today XP</div>
                     <div className="mt-1 text-lg font-bold text-white tabular-nums">
-                      {computedSummary.todayXp} / {DEFAULT_SCORING_RULES_V1.dailyXpCap}
+                      {computedSummary.todayXp} / {scoringRules.dailyXpCap}
                     </div>
                   </div>
                   <div className="rounded-xl border border-white/[0.08] bg-canvas p-3">
@@ -408,7 +417,10 @@ export default function HomeDashboardPage() {
                   <span className="text-3xl font-extrabold leading-none text-improve-bright tabular-nums">
                     +{computedSummary.improvement30dPct}%
                   </span>
-                  <Badge tone="improve">vs Prior 30d</Badge>
+                  <ImprovementCaseBadge
+                    improvementPct={computedSummary.improvement30dPct}
+                    calibratingWorkoutsCount={myRecentActivities.length + 17}
+                  />
                 </div>
                 <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
                   Measured against your own calibrated 30-day baseline ({myRecentActivities.length + 17}{" "}
@@ -446,6 +458,14 @@ export default function HomeDashboardPage() {
                 </div>
 
                 <div className="mt-4 space-y-2.5">
+                  {myRecentActivities.length === 0 ? (
+                    <EmptyState
+                      title="No workouts logged yet"
+                      description="Log your first walk, gym session, yoga flow, or run to start your consistency streak."
+                      actionLabel="Log First Workout"
+                      onAction={() => router.push("/add-activity")}
+                    />
+                  ) : null}
                   {myRecentActivities.map((act) => {
                     const meta = ACTIVITY_CATEGORY_META[act.category];
                     return (
@@ -456,11 +476,16 @@ export default function HomeDashboardPage() {
                         className="grid w-full grid-cols-[1fr_auto] items-center gap-3 rounded-xl border border-white/[0.08] bg-canvas px-4 py-3 text-left transition hover:border-emerald-500/40"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <Badge tone="neutral">{meta.shortLabel}</Badge>
                             <span className="truncate text-sm font-semibold text-white">
                               {act.title}
                             </span>
+                            <VerificationCaseBadge
+                              status={act.verificationStatus}
+                              hasPersonalBest={act.hasVerifiedPersonalBest}
+                              compact
+                            />
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400 tabular-nums">
                             <span>{act.localDate}</span>
@@ -532,19 +557,35 @@ export default function HomeDashboardPage() {
                           )
                         : -1;
                     const displayRank = index > 0 && pct === prevPct ? 1 : index + 1;
+                    const topScore = Math.min(
+                      Math.round(
+                        (topThreeConsistency[0]!.activeDaysThisWeek /
+                          topThreeConsistency[0]!.weeklyTargetDays) *
+                          100
+                      ),
+                      100
+                    );
+                    const tiedTopCount = topThreeConsistency.filter(
+                      (m) =>
+                        Math.min(
+                          Math.round((m.activeDaysThisWeek / m.weeklyTargetDays) * 100),
+                          100
+                        ) === topScore
+                    ).length;
 
                     return (
                       <div
                         key={member.userId}
-                        className={`grid grid-cols-[32px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 ${
+                        className={`grid grid-cols-[36px_1fr_auto] items-center gap-3 rounded-xl border px-3.5 py-3 ${
                           member.userId === currentUserId
                             ? "border-emerald-500/40 bg-consistency-muted/30"
                             : "border-white/[0.08] bg-canvas"
                         }`}
                       >
-                        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-canvas-subtle text-xs font-bold text-consistency-bright tabular-nums">
-                          #{displayRank}
-                        </span>
+                        <RankBadge
+                          rank={displayRank}
+                          isTied={displayRank === 1 && tiedTopCount > 1}
+                        />
                         <div className="min-w-0">
                           <div className="truncate text-sm font-semibold text-white">
                             {member.name} {member.userId === currentUserId ? "(You)" : ""}
@@ -568,19 +609,33 @@ export default function HomeDashboardPage() {
             </Card>
           </div>
         </div>
-      ) : null}
 
       {/* Live Workout Timer Modal */}
       {liveTimerOpen ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="live-workout-tracker-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              setTimerRunning(false);
+              setLiveTimerOpen(false);
+            }
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
           <div className="w-full max-w-md rounded-2xl border border-white/10 bg-canvas-elevated p-5 text-center">
             <div className="flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-xp-bright">
+              <span
+                id="live-workout-tracker-title"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-xp-bright"
+              >
                 <Clock className="h-4 w-4" />
                 <span>Live Workout Tracker</span>
               </span>
               <button
                 type="button"
+                aria-label="Close workout timer"
                 onClick={() => {
                   setTimerRunning(false);
                   setLiveTimerOpen(false);
@@ -603,7 +658,7 @@ export default function HomeDashboardPage() {
               >
                 {timerRunning ? "Pause" : "Start Timer"}
               </Button>
-              <Button variant="secondary" onClick={handleCompleteQuickTimer}>
+              <Button variant="secondary" onClick={() => void handleCompleteQuickTimer()}>
                 <Award className="h-4 w-4" />
                 <span>Finish &amp; Log</span>
               </Button>

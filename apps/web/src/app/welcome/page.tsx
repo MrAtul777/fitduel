@@ -1,7 +1,8 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ACTIVITY_CATEGORIES, ACTIVITY_CATEGORY_META } from "@fitduel/shared";
 import {
   ArrowRight,
@@ -17,6 +18,7 @@ import {
   Users
 } from "lucide-react";
 import { Badge, Card, ConsistencyRing } from "@/components/ui/primitives";
+import { usePreviewStore } from "@/context/PreviewStoreContext";
 
 const FAQS = [
   {
@@ -38,6 +40,24 @@ const FAQS = [
 ];
 
 export default function PublicLandingWebsitePage() {
+  const router = useRouter();
+  const { isAuthenticated, demoLogin } = usePreviewStore();
+  const [launchingDemo, setLaunchingDemo] = useState(false);
+
+  async function handleOpenLiveApp() {
+    if (isAuthenticated) {
+      router.push("/");
+      return;
+    }
+    setLaunchingDemo(true);
+    try {
+      await demoLogin();
+      router.push("/");
+    } finally {
+      setLaunchingDemo(false);
+    }
+  }
+
   return (
     <div className="min-h-screen bg-canvas text-slate-100">
       {/* 72px Sticky Glass Header — Locked to Exact max-w-6xl Content Rail */}
@@ -66,19 +86,31 @@ export default function PublicLandingWebsitePage() {
           </nav>
 
           <div className="flex items-center gap-2.5">
-            <Link
-              href="/leaderboards"
-              className="hidden h-10 items-center justify-center rounded-xl border border-white/10 bg-canvas-elevated px-4 text-xs font-semibold text-slate-200 transition hover:border-white/20 hover:text-white sm:inline-flex"
-            >
-              View Ranks
-            </Link>
-            <Link
-              href="/"
-              className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-consistency px-4 text-xs font-bold leading-none text-slate-950 shadow-[0_1px_0_rgba(255,255,255,0.25)_inset] transition hover:bg-consistency-bright"
-            >
-              <span>Open Live App</span>
-              <ArrowRight className="h-3.5 w-3.5 shrink-0" />
-            </Link>
+            {isAuthenticated ? (
+              <Link
+                href="/"
+                className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-consistency px-4 text-xs font-bold leading-none text-slate-950 shadow-[0_1px_0_rgba(255,255,255,0.25)_inset] transition hover:bg-consistency-bright"
+              >
+                <span>Go to Dashboard</span>
+                <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+              </Link>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  className="inline-flex h-10 items-center justify-center rounded-xl border border-white/10 bg-canvas-elevated px-3.5 text-xs font-semibold text-slate-200 transition hover:border-white/20 hover:text-white"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-consistency px-4 text-xs font-bold leading-none text-slate-950 shadow-[0_1px_0_rgba(255,255,255,0.25)_inset] transition hover:bg-consistency-bright"
+                >
+                  <span>Get Started</span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0" />
+                </Link>
+              </>
+            )}
           </div>
         </div>
       </header>
@@ -101,14 +133,22 @@ export default function PublicLandingWebsitePage() {
             </p>
 
             {/* Matched h-12 (48px) Hero CTAs — Full-Width Stack on Mobile, Inline on sm+ */}
-            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:flex-wrap sm:items-center">
               <Link
-                href="/"
+                href="/register"
                 className="inline-flex h-12 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-consistency px-6 text-sm font-bold leading-none text-slate-950 shadow-[0_2px_0_rgba(255,255,255,0.25)_inset] transition hover:bg-consistency-bright sm:w-auto"
               >
                 <span>Start Your Fitness Journey</span>
                 <ArrowRight className="h-4 w-4 shrink-0" />
               </Link>
+              <button
+                type="button"
+                disabled={launchingDemo}
+                onClick={() => void handleOpenLiveApp()}
+                className="inline-flex h-12 w-full items-center justify-center whitespace-nowrap rounded-xl border border-emerald-500/35 bg-consistency-muted/25 px-5 text-sm font-semibold leading-none text-consistency-bright transition hover:bg-consistency-muted/40 disabled:opacity-50 sm:w-auto"
+              >
+                {launchingDemo ? "Signing In..." : isAuthenticated ? "Open My Dashboard" : "Try Live Demo"}
+              </button>
               <a
                 href="#how-it-works"
                 className="inline-flex h-12 w-full items-center justify-center whitespace-nowrap rounded-xl border border-white/15 bg-canvas-elevated px-6 text-sm font-semibold leading-none text-white transition hover:border-white/25 hover:bg-canvas-subtle sm:w-auto"
@@ -529,18 +569,20 @@ export default function PublicLandingWebsitePage() {
           </p>
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row sm:items-center">
             <Link
-              href="/"
+              href="/register"
               className="inline-flex h-12 w-full items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-consistency px-6 text-sm font-bold leading-none text-slate-950 transition hover:bg-consistency-bright sm:w-auto"
             >
-              <span>Enter User Dashboard</span>
+              <span>Create Free Account</span>
               <ArrowRight className="h-4 w-4 shrink-0" />
             </Link>
-            <Link
-              href="/leaderboards"
+            <button
+              type="button"
+              disabled={launchingDemo}
+              onClick={() => void handleOpenLiveApp()}
               className="inline-flex h-12 w-full items-center justify-center whitespace-nowrap rounded-xl border border-white/15 bg-canvas px-6 text-sm font-semibold leading-none text-white transition hover:border-white/25 hover:bg-canvas-subtle sm:w-auto"
             >
-              Explore 4 Leaderboards
-            </Link>
+              {isAuthenticated ? "Enter User Dashboard" : "Explore Live Demo"}
+            </button>
           </div>
         </section>
       </main>

@@ -1,0 +1,49 @@
+name: FitDuel CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Validate, Typecheck, Test & Build All Workspaces
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm 10.6.2
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.6.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate Prisma Schema & Generate Client
+        env:
+          DATABASE_URL: postgresql://fitduel:fitduel_ci@localhost:5432/fitduel_ci?schema=public
+          DIRECT_DATABASE_URL: postgresql://fitduel:fitduel_ci@localhost:5432/fitduel_ci?schema=public
+        run: |
+          pnpm db:validate
+          pnpm db:generate
+
+      - name: Build shared packages & run full monorepo typecheck
+        run: |
+          pnpm --filter @fitduel/shared build
+          pnpm typecheck
+
+      - name: Run unit & API integration tests
+        run: pnpm test
+
+      - name: Build production bundles (API, Web App & Isolated Admin Portal)
+        run: pnpm build

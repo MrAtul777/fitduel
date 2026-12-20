@@ -26,6 +26,8 @@ pnpm-debug.log*
 
 # Local data & uploads
 .docker-data/
+.data/
+apps/api/.data/
 uploads/
 tmp/
 

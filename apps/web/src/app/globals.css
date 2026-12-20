@@ -39,3 +39,69 @@ select.custom-select {
 select.custom-select::-ms-expand {
   display: none;
 }
+
+/* Game-style Badge Animations */
+@keyframes fd-badge-shimmer {
+  0% {
+    transform: translateX(-140%) skewX(-22deg);
+  }
+  100% {
+    transform: translateX(240%) skewX(-22deg);
+  }
+}
+
+@keyframes fd-badge-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes fd-badge-glow {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.96);
+  }
+  50% {
+    opacity: 0.85;
+    transform: scale(1.04);
+  }
+}
+
+.fd-badge-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.14) 50%,
+    transparent 100%
+  );
+  transform: translateX(-140%) skewX(-22deg);
+}
+
+.fd-badge-shimmer:hover::after {
+  animation: fd-badge-shimmer 0.85s ease-out;
+}
+
+.fd-badge-float {
+  animation: fd-badge-float 3.6s ease-in-out infinite;
+}
+
+.fd-badge-glow {
+  animation: fd-badge-glow 2.8s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fd-badge-shimmer:hover::after,
+  .fd-badge-float,
+  .fd-badge-glow {
+    animation: none;
+  }
+}

@@ -1,91 +1,95 @@
 import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
 import { DEFAULT_SCORING_RULES_V1 } from "@fitduel/shared";
+import { env } from "../src/config/env.js";
 
 const prisma = new PrismaClient();
 
-const INITIAL_ACHIEVEMENTS = [
+const DEFAULT_ACHIEVEMENTS = [
   {
     code: "FIRST_WORKOUT",
     category: "CONSISTENCY" as const,
     name: "First Workout",
-    description: "Log your very first qualifying workout.",
-    iconKey: "flame",
-    xpReward: 10,
-    criteriaConfig: { type: "TOTAL_WORKOUTS", threshold: 1 }
+    description: "Logged your first qualifying physical activity on FitDuel.",
+    iconKey: "sparkles",
+    criteriaConfig: { minActivities: 1 },
+    xpReward: 15
   },
   {
     code: "THREE_ACTIVE_DAYS",
     category: "CONSISTENCY" as const,
     name: "Three Active Days",
-    description: "Complete 3 active days in a single Monday–Sunday week.",
+    description: "Completed 3 qualifying active days in a single Monday–Sunday week.",
     iconKey: "calendar-check",
-    xpReward: 0,
-    criteriaConfig: { type: "WEEKLY_ACTIVE_DAYS", threshold: 3 }
+    criteriaConfig: { minWeeklyActiveDays: 3 },
+    xpReward: 20
   },
   {
     code: "FOUR_WEEK_CONSISTENCY",
     category: "CONSISTENCY" as const,
-    name: "Four-Week Consistency",
-    description: "Achieve your personal weekly activity target 4 weeks in a row.",
-    iconKey: "shield-check",
-    xpReward: 25,
-    criteriaConfig: { type: "TARGET_STREAK_WEEKS", threshold: 4 }
+    name: "4-Week Consistency",
+    description: "Hit 100% of your personal weekly active-day target for 4 consecutive weeks.",
+    iconKey: "flame",
+    criteriaConfig: { consecutiveTargetWeeks: 4 },
+    xpReward: 75
   },
   {
-    code: "FIRST_PERSONAL_BEST",
+    code: "FIRST_PB",
     category: "IMPROVEMENT" as const,
     name: "First Personal Best",
-    description: "Record your first verified personal best against your baseline.",
+    description: "Verified an Epley 1RM or pace personal best against ≥3 baseline workouts.",
     iconKey: "trending-up",
-    xpReward: 10,
-    criteriaConfig: { type: "PERSONAL_BEST_COUNT", threshold: 1 }
-  },
-  {
-    code: "STRONGER_THAN_LAST_MONTH",
-    category: "IMPROVEMENT" as const,
-    name: "Stronger Than Last Month",
-    description: "Improve your rolling 30-day activity baseline by 10% or more.",
-    iconKey: "sparkles",
-    xpReward: 20,
-    criteriaConfig: { type: "IMPROVEMENT_PCT", threshold: 10 }
+    criteriaConfig: { minVerifiedPb: 1 },
+    xpReward: 25
   },
   {
     code: "FIRST_SQUAD",
     category: "SOCIAL" as const,
     name: "First Squad",
-    description: "Create or join your first accountability squad.",
+    description: "Joined or created a friend accountability squad.",
     iconKey: "users",
-    xpReward: 10,
-    criteriaConfig: { type: "SQUADS_JOINED", threshold: 1 }
-  },
-  {
-    code: "FIRST_5K",
-    category: "ACTIVITY" as const,
-    name: "First 5K",
-    description: "Complete a 5 km or longer running or walking session.",
-    iconKey: "footprints",
-    xpReward: 15,
-    criteriaConfig: { type: "SINGLE_ACTIVITY_DISTANCE_M", categories: ["RUNNING", "WALKING"], threshold: 5000 }
-  },
-  {
-    code: "FIRST_100_GYM_SETS",
-    category: "ACTIVITY" as const,
-    name: "First 100 Gym Sets",
-    description: "Complete 100 valid working sets across gym workouts.",
-    iconKey: "dumbbell",
-    xpReward: 20,
-    criteriaConfig: { type: "CUMULATIVE_GYM_WORKING_SETS", threshold: 100 }
+    criteriaConfig: { minSquads: 1 },
+    xpReward: 15
   }
 ];
 
 async function main() {
-  const rule = await prisma.scoringRule.upsert({
-    where: { code: "GLOBAL_XP_RULES" },
+  console.log("[FitDuel Seed] Seeding PostgreSQL database...");
+
+  // 1. Bootstrap Super Admin User + AdminUser
+  const passwordHash = await bcrypt.hash(env.INITIAL_ADMIN_PASSWORD, env.BCRYPT_SALT_ROUNDS);
+  const adminAccount = await prisma.user.upsert({
+    where: { email: env.INITIAL_ADMIN_EMAIL.toLowerCase() },
     update: {},
     create: {
-      code: "GLOBAL_XP_RULES",
-      name: "FitDuel Unified XP Scoring Rules",
-      description: "Versioned multi-activity consistency and effort scoring configuration"
+      email: env.INITIAL_ADMIN_EMAIL.toLowerCase(),
+      username: "fitduel_superadmin",
+      passwordHash,
+      emailVerifiedAt: new Date(),
+      onboardingStep: 5,
+      onboardingCompletedAt: new Date()
+    }
+  });
+
+  const adminUser = await prisma.adminUser.upsert({
+    where: { userId: adminAccount.id },
+    update: { role: "SUPER_ADMIN", isActive: true },
+    create: {
+      userId: adminAccount.id,
+      role: "SUPER_ADMIN",
+      permissions: ["*"],
+      isActive: true
+    }
+  });
+
+  // 2. Bootstrap Canonical ScoringRule & ScoringRuleVersion v1
+  const rule = await prisma.scoringRule.upsert({
+    where: { code: "DEFAULT_UNIFIED_XP" },
+    update: {},
+    create: {
+      code: "DEFAULT_UNIFIED_XP",
+      name: "FitDuel Unified Fairness & Consistency Scoring Engine",
+      description: "Server-governed multi-activity XP rules with 100 XP daily cap and anti-splitting aggregation."
     }
   });
 
@@ -105,7 +109,8 @@ async function main() {
       distanceScalingMode: DEFAULT_SCORING_RULES_V1.distanceScalingMode,
       weeklyBonusMode: DEFAULT_SCORING_RULES_V1.weeklyBonusMode,
       rulesConfig: DEFAULT_SCORING_RULES_V1 as object,
-      changeReason: "Initial specification v1 scoring rules"
+      changeReason: "Initial production ScoringRuleVersion v1 seed",
+      createdByAdminId: adminUser.id
     }
   });
 
@@ -114,24 +119,41 @@ async function main() {
     data: { activeVersionId: v1.id }
   });
 
-  for (const badge of INITIAL_ACHIEVEMENTS) {
+  // 3. Seed Achievements
+  for (const ach of DEFAULT_ACHIEVEMENTS) {
     await prisma.achievement.upsert({
-      where: { code: badge.code },
+      where: { code: ach.code },
       update: {
-        name: badge.name,
-        description: badge.description,
-        criteriaConfig: badge.criteriaConfig
+        name: ach.name,
+        description: ach.description,
+        xpReward: ach.xpReward
       },
-      create: badge
+      create: ach
     });
   }
 
-  console.log("Seeded GLOBAL_XP_RULES v1 and initial Achievement catalog.");
+  // 4. Seed PlatformConfig defaults
+  await prisma.platformConfig.upsert({
+    where: { key: "platform.settings" },
+    update: {},
+    create: {
+      key: "platform.settings",
+      value: {
+        maintenanceMode: false,
+        allowPublicRegistration: true,
+        announcementBanner: "",
+        suspiciousActivityHoldThreshold: env.SUSPICIOUS_ACTIVITY_HOLD_THRESHOLD
+      },
+      description: "Global runtime governance and operational toggles"
+    }
+  });
+
+  console.log(`[FitDuel Seed] Seeded SUPER_ADMIN (${adminAccount.email}) and ScoringRuleVersion v1.`);
 }
 
 main()
   .catch((err) => {
-    console.error("Seed failed:", err);
+    console.error("[FitDuel Seed] Failed:", err);
     process.exit(1);
   })
   .finally(async () => {
